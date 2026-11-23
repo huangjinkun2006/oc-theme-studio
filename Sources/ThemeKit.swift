@@ -319,6 +319,7 @@ final class Theme {
     let id: String
     let dir: URL
     let raw: [String: Any]
+    private let cacheLock = NSLock()
     private var cache: [String: NSImage] = [:]
 
     init?(dir: URL) {
@@ -370,10 +371,27 @@ final class Theme {
     }
 
     func image(_ relative: String) -> NSImage? {
-        if let cached = cache[relative] { return cached }
+        cacheLock.lock()
+        if let cached = cache[relative] { cacheLock.unlock(); return cached }
+        cacheLock.unlock()
         guard let u = url(relative), let img = NSImage(contentsOf: u) else { return nil }
+        cacheLock.lock()
         cache[relative] = img
+        cacheLock.unlock()
         return img
+    }
+
+    /// Decode the images the preview / picker will need next off the main
+    /// thread. Safe to call from any queue; the lock keeps it race-free with
+    /// `image(_:)` readers on the main thread.
+    func prewarmImages() {
+        var wanted: [String] = []
+        if let b = background { wanted.append(b) }
+        if let s = selected { wanted.append(s) }
+        wanted.append(contentsOf: icons.prefix(12).map(\.path))
+        for rel in wanted where !rel.isEmpty {
+            _ = image(rel)
+        }
     }
 
     var backgroundImage: NSImage? { background.flatMap { image($0) } }
@@ -619,17 +637,48 @@ func importFromDir(_ base: URL, wantedName: String?, source: String) throws -> [
 final class ThemeLibrary {
     static let shared = ThemeLibrary()
     private(set) var themes: [Theme] = []
+    /// Reuse unchanged Theme objects across reloads. Every Theme instance owns
+    /// its decoded-image cache; throwing all of them away on every reload made
+    /// scrolling / reloading decode the same full-size backgrounds again and
+    /// again on the main thread.
+    private var objectCache: [String: (mtime: Date, theme: Theme)] = [:]
 
     func reload() {
+        let fm = FileManager.default
         let items = (try? fm.contentsOfDirectory(at: Paths.themes,
                                                  includingPropertiesForKeys: [.contentModificationDateKey])) ?? []
-        let sorted = items.filter { $0.lastPathComponent.hasPrefix("t_") }.sorted { a, b in
-            let da = (try? a.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate ?? .distantPast
-            let db = (try? b.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate ?? .distantPast
-            return da > db
+        // Sort with dates fetched once per theme. Doing resourceValues() inside
+        // the comparator costs O(n log n) stat calls for no benefit.
+        let dated: [(url: URL, date: Date)] = items.compactMap { u in
+            guard u.lastPathComponent.hasPrefix("t_") else { return nil }
+            let m = (try? u.appendingPathComponent("manifest.json")
+                .resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate
+                ?? (try? u.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate
+                ?? .distantPast
+            return (u, m)
+        }.sorted { $0.date > $1.date }
+
+        var next: [String: (mtime: Date, theme: Theme)] = [:]
+        var result: [Theme] = []
+        result.reserveCapacity(dated.count)
+        for entry in dated {
+            let id = entry.url.lastPathComponent
+            if let hit = objectCache[id], hit.mtime == entry.date {
+                next[id] = hit
+                result.append(hit.theme)
+                continue
+            }
+            guard let t = Theme(dir: entry.url) else { continue }
+            next[id] = (entry.date, t)
+            result.append(t)
         }
-        themes = sorted.compactMap { Theme(dir: $0) }
+        objectCache = next
+        themes = result
     }
+
+    /// Drop a theme from the identity cache after it was deleted / renamed.
+    func forget(_ id: String) { objectCache.removeValue(forKey: id) }
+    func forgetAll() { objectCache.removeAll() }
 
     @discardableResult
     func importPackage(_ url: URL, name: String?) throws -> [Theme] {

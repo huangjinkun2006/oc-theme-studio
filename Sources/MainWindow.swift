@@ -477,7 +477,7 @@ final class MainWindowController: NSWindowController, NSTableViewDataSource,
         reloadLibrary(selectId: jsonRead(Paths.state)?["themeId"] as? String)
         reloadBackups()
         updateApplyButton()
-        scanEFINow()
+        scanEFINow(silent: true)
 
         NotificationCenter.default.addObserver(self,
             selector: #selector(appWillTerminate),
@@ -613,6 +613,13 @@ final class MainWindowController: NSWindowController, NSTableViewDataSource,
 
         updateApplyButton()
         saveState()
+
+        // The picker draws full-resolution wallpapers / icons. Decode them on
+        // a background queue so selecting a theme in the list never blocks
+        // the main thread; the next redraw picks up the warmed cache.
+        DispatchQueue.global(qos: .utility).async { [weak t] in
+            t?.prewarmImages()
+        }
     }
 
     @objc private func aspectChanged() {
@@ -1284,12 +1291,14 @@ final class MainWindowController: NSWindowController, NSTableViewDataSource,
 
     // MARK: EFI
 
-    @objc func scanEFI() { scanEFINow() }
+    @objc func scanEFI() { scanEFINow(silent: true) }
 
-    private func scanEFINow() {
-        runBusy("正在扫描 EFI 分区…", {
-            EFIScanResult.scan()
-        }) { (scan: EFIScanResult) in
+    /// A scan only reads diskutil data: taking ~5 s (measured) while every
+    /// button is disabled looked exactly like a frozen app. Run it in the
+    /// background with only the status spinner active so the UI stays usable.
+    private func scanEFINow(silent: Bool = false) {
+        let work = { EFIScanResult.scan() }
+        let finish: (EFIScanResult) -> Void = { (scan: EFIScanResult) in
             let pinned = self.selectedPartition?.device
             self.scanResult = scan
             self.root.efi.efiTable.reloadData()
@@ -1309,6 +1318,15 @@ final class MainWindowController: NSWindowController, NSTableViewDataSource,
                 ? "检测到 \(scan.systemDiskEfiCount) 个同盘 EFI 分区，请确认含 OC 配置的那一个"
                 : "扫描完成：\(scan.partitions.count) 个 EFI 分区 · 系统盘 \(scan.physicalDisk)"
             self.root.statusBar.set(note, busy: false)
+        }
+        if silent {
+            root.statusBar.set("正在后台扫描 EFI…", busy: true)
+            DispatchQueue.global(qos: .utility).async {
+                let value = work()
+                DispatchQueue.main.async { finish(value) }
+            }
+        } else {
+            runBusy("正在扫描 EFI 分区…", work, finish)
         }
     }
 

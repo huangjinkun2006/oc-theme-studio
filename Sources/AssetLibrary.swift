@@ -397,6 +397,44 @@ enum AssetLibraryStore {
     }
 }
 
+// MARK: - Shared thumbnail cache
+//
+// The asset grid asks for a thumbnail for every visible cell. Decoding those
+// files on the main thread (and throwing the cache away whenever the window
+// was reopened) made scrolling and opening the library visibly stutter.
+private final class AssetThumbCache {
+    static let shared = AssetThumbCache()
+    private let lock = NSLock()
+    private let cache = NSCache<NSString, NSImage>()
+
+    private init() {
+        cache.countLimit = 700
+        cache.totalCostLimit = 64 * 1024 * 1024
+    }
+
+    func image(_ key: String) -> NSImage? {
+        lock.lock(); defer { lock.unlock() }
+        return cache.object(forKey: key as NSString)
+    }
+
+    func decode(_ url: URL, key: String, maxPx: Int = 220) -> NSImage? {
+        if let hit = image(key) { return hit }
+        guard let img = AssetLibraryStore.thumbnail(url, maxPx: maxPx) else { return nil }
+        lock.lock()
+        cache.setObject(img, forKey: key as NSString, cost: 220 * 220 * 4)
+        lock.unlock()
+        return img
+    }
+
+    func remove(_ key: String) {
+        lock.lock(); cache.removeObject(forKey: key as NSString); lock.unlock()
+    }
+
+    func removeAll() {
+        lock.lock(); cache.removeAllObjects(); lock.unlock()
+    }
+}
+
 // MARK: - Grid cell
 
 final class FlippedContainer: NSView {
@@ -453,6 +491,9 @@ private final class AssetCellContainer: NSView {
 
 private final class AssetGridCell: NSCollectionViewItem {
     private var container: AssetCellContainer? { view as? AssetCellContainer }
+    /// Reuse token: an async thumbnail must not land on a cell that has since
+    /// been recycled for a different asset.
+    var thumbKey = ""
 
     override func loadView() {
         view = AssetCellContainer(frame: .zero)
@@ -461,6 +502,8 @@ private final class AssetGridCell: NSCollectionViewItem {
     override var isSelected: Bool {
         didSet { container?.setSelected(isSelected) }
     }
+
+    func setThumbnail(_ img: NSImage) { container?.img.image = img }
 
     func configure(_ item: AssetItem, thumb: NSImage?, selected: Bool) {
         guard let c = container else { return }
@@ -628,7 +671,6 @@ final class AssetLibraryWindowController: NSWindowController,
 
     private var allItems: [AssetItem] = []
     private var filtered: [AssetItem] = []
-    private var thumbs: [String: NSImage] = [:]
     private var selected: AssetItem?
     private var searchText = ""
 
@@ -725,14 +767,6 @@ final class AssetLibraryWindowController: NSWindowController,
         updateDetail()
     }
 
-    private func thumbnail(_ item: AssetItem) -> NSImage? {
-        let key = item.url.path
-        if let cached = thumbs[key] { return cached }
-        let img = AssetLibraryStore.thumbnail(item.url)
-        thumbs[key] = img
-        return img
-    }
-
     private func updateDetail() {
         let r = root
         guard let item = selected else {
@@ -791,7 +825,20 @@ final class AssetLibraryWindowController: NSWindowController,
                                            for: indexPath) as? AssetGridCell
             ?? AssetGridCell()
         let item = filtered[indexPath.item]
-        cell.configure(item, thumb: thumbnail(item), selected: item == selected)
+        let key = item.url.path
+        cell.thumbKey = key
+        if let cached = AssetThumbCache.shared.image(key) {
+            cell.configure(item, thumb: cached, selected: item == selected)
+        } else {
+            cell.configure(item, thumb: nil, selected: item == selected)
+            DispatchQueue.global(qos: .userInitiated).async {
+                guard let img = AssetThumbCache.shared.decode(item.url, key: key) else { return }
+                DispatchQueue.main.async { [weak cell] in
+                    guard let cell, cell.thumbKey == key else { return }
+                    cell.setThumbnail(img)
+                }
+            }
+        }
         return cell
     }
 
@@ -832,7 +879,7 @@ final class AssetLibraryWindowController: NSWindowController,
             guard resp == .OK, let self = self else { return }
             do {
                 let n = try AssetLibraryStore.importFiles(p.urls)
-                self.thumbs.removeAll()
+                AssetThumbCache.shared.removeAll()
                 self.reload(selectURL: nil)
                 self.root.statusF.stringValue = n > 0
                     ? "已导入 \(n) 张素材到「\(Paths.assets.path)」"
@@ -855,7 +902,7 @@ final class AssetLibraryWindowController: NSWindowController,
             guard resp == .alertFirstButtonReturn, let self = self else { return }
             do {
                 try AssetLibraryStore.remove(item)
-                self.thumbs.removeValue(forKey: item.url.path)
+                AssetThumbCache.shared.remove(item.url.path)
                 self.selected = nil
                 self.reload(selectURL: nil)
             } catch {

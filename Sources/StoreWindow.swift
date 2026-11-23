@@ -32,22 +32,39 @@ private func storeCardShadow(_ layer: CALayer, hover: Bool) {
 }
 
 /// 图片缓存：详情页翻页 / 网格滚动时避免重复下载同一张预览图。
-private var storeImageCache: [String: NSImage] = [:]
+/// URLSession 的回调在后台队列写入，网格/详情页在主线程读取，必须用锁保护，
+/// 否则并发读写同一个 Dictionary 会造成卡顿甚至崩溃。
+private final class StoreImageCache {
+    static let shared = StoreImageCache()
+    private let lock = NSLock()
+    private var images: [String: NSImage] = [:]
+
+    func image(_ key: String) -> NSImage? {
+        lock.lock(); defer { lock.unlock() }
+        return images[key]
+    }
+
+    func store(_ img: NSImage, _ key: String) {
+        lock.lock()
+        images[key] = img
+        lock.unlock()
+    }
+}
 
 private func loadStoreImage(_ path: String?, into iv: NSImageView,
                             placeholder: NSImage? = nil) {
     iv.image = placeholder
     guard let path = path, !path.isEmpty else { return }
-    if let cached = storeImageCache[path] { iv.image = cached; return }
+    if let cached = StoreImageCache.shared.image(path) { iv.image = cached; return }
     guard let url = StoreClient.imageURL(for: path) else { return }
     if url.scheme == "http" || url.scheme == "https" {
         URLSession.shared.dataTask(with: url) { data, _, _ in
             guard let data = data, let img = NSImage(data: data) else { return }
-            storeImageCache[path] = img
+            StoreImageCache.shared.store(img, path)
             DispatchQueue.main.async { iv.image = img }
         }.resume()
     } else if let img = NSImage(contentsOf: url) {
-        storeImageCache[path] = img
+        StoreImageCache.shared.store(img, path)
         iv.image = img
     }
 }
@@ -85,12 +102,12 @@ func setAvatarButton(_ b: NSButton, name: String, path: String?, size: CGFloat) 
     b.image = nil
     b.layer?.backgroundColor = storeAvatarTint(name).cgColor
     guard let path = path, !path.isEmpty else { return }
-    if let cached = storeImageCache[path] { b.image = cached; return }
+    if let cached = StoreImageCache.shared.image(path) { b.image = cached; return }
     guard let url = StoreClient.imageURL(for: path),
           url.scheme == "http" || url.scheme == "https" else { return }
     URLSession.shared.dataTask(with: url) { data, _, _ in
         guard let data = data, let img = NSImage(data: data) else { return }
-        storeImageCache[path] = img
+        StoreImageCache.shared.store(img, path)
         DispatchQueue.main.async { b.image = img }
     }.resume()
 }

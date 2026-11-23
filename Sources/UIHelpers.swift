@@ -1,6 +1,54 @@
 import AppKit
+import ImageIO
 
 // MARK: - Small factory helpers
+
+/// Bounded, thread-safe thumbnail cache shared by every theme row. Decoding a
+/// full 1920×1080 background just to draw a 46×46 table cell was the biggest
+/// main-thread cost while scrolling the theme list; rows now ask for a small
+/// CGImageSource thumbnail, decode it off the main thread and keep the result
+/// here so reloads / scroll-backs are free.
+private final class ThemeRowThumbCache {
+    static let shared = ThemeRowThumbCache()
+    private let lock = NSLock()
+    private let cache = NSCache<NSString, NSImage>()
+
+    private init() {
+        cache.countLimit = 320
+        cache.totalCostLimit = 24 * 1024 * 1024
+    }
+
+    func image(_ key: String) -> NSImage? {
+        guard !key.isEmpty else { return nil }
+        lock.lock(); defer { lock.unlock() }
+        return cache.object(forKey: key as NSString)
+    }
+
+    /// Safe to call from any queue: CGImageSource is thread-safe and the small
+    /// NSImage is only handed to the main thread afterwards.
+    func decode(_ url: URL, key: String, maxPx: Int = 96) -> NSImage? {
+        if let hit = image(key) { return hit }
+        guard let src = CGImageSourceCreateWithURL(url as CFURL, nil) else { return nil }
+        let opts: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceThumbnailMaxPixelSize: maxPx,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+        ]
+        guard let cg = CGImageSourceCreateThumbnailAtIndex(src, 0, opts as CFDictionary)
+        else { return nil }
+        let img = NSImage(cgImage: cg, size: NSSize(width: cg.width, height: cg.height))
+        lock.lock()
+        cache.setObject(img, forKey: key as NSString, cost: cg.bytesPerRow * cg.height)
+        lock.unlock()
+        return img
+    }
+
+    func remove(_ key: String) {
+        guard !key.isEmpty else { return }
+        lock.lock(); cache.removeObject(forKey: key as NSString); lock.unlock()
+    }
+}
+
 
 enum UI {
     static func label(_ text: String, size: CGFloat = 12,
@@ -146,6 +194,16 @@ final class ThemeRowView: NSTableCellView {
     private let nameF = UI.label("", size: 12.5, weight: .semibold)
     private let metaF = UI.label("", size: 10.5, color: .secondaryLabelColor)
     private let tagF = UI.label("", size: 9.5, weight: .semibold)
+    private var thumbKey = ""
+
+    private static let placeholder: NSImage = {
+        let img = NSImage(size: NSSize(width: 46, height: 46))
+        img.lockFocus()
+        NSColor.controlBackgroundColor.setFill()
+        NSRect(x: 0, y: 0, width: 46, height: 46).fill()
+        img.unlockFocus()
+        return img
+    }()
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -163,7 +221,25 @@ final class ThemeRowView: NSTableCellView {
     required init?(coder: NSCoder) { fatalError("init(coder:) unsupported") }
 
     func configure(_ t: Theme) {
-        thumb.image = t.backgroundImage ?? t.icons.first.flatMap { t.image($0.path) }
+        // Never decode a full-size wallpaper synchronously in viewFor.
+        let rel = t.background ?? t.icons.first?.path ?? ""
+        let u = t.url(rel)
+        let key = u?.path ?? ""
+        thumbKey = key
+        if let cached = ThemeRowThumbCache.shared.image(key) {
+            thumb.image = cached
+        } else if let u {
+            thumb.image = Self.placeholder
+            DispatchQueue.global(qos: .userInitiated).async {
+                guard let small = ThemeRowThumbCache.shared.decode(u, key: key) else { return }
+                DispatchQueue.main.async { [weak self] in
+                    guard let self, self.thumbKey == key else { return }
+                    self.thumb.image = small
+                }
+            }
+        } else {
+            thumb.image = nil
+        }
         nameF.stringValue = t.name
         let stat = "\(t.icons.count) 个图标 · \(t.fileCount) 文件 · \(t.sizeText)"
         metaF.stringValue = stat
