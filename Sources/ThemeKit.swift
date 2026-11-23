@@ -602,7 +602,13 @@ func importFromDir(_ base: URL, wantedName: String?, source: String) throws -> [
         var mf = buildManifest(dest, name: name, source: source)
         if !spec.pickerVariant.isEmpty { mf["pickerVariant"] = spec.pickerVariant }
         try jsonWrite(mf, to: dest.appendingPathComponent("manifest.json"))
-        if let t = Theme(dir: dest) { created.append(t) }
+        if let t = Theme(dir: dest) {
+            // Any imported theme (store download, local ZIP, drag-and-drop)
+            // automatically feeds its icons / wallpapers into the asset library.
+            // Content-hash de-duplication makes this safe to call every time.
+            _ = AssetLibraryStore.importThemeImages(t)
+            created.append(t)
+        }
     }
     if created.isEmpty { throw AppError.message("没有在主题包中识别到可用的主题文件") }
     return created
@@ -677,6 +683,8 @@ final class ThemeLibrary {
         try jsonWrite(mf, to: dest.appendingPathComponent("manifest.json"))
         reload()
         guard let t = Theme(dir: dest) else { throw AppError.message("无法生成主题快照") }
+        // Reading the current theme off EFI also enriches the asset library.
+        _ = AssetLibraryStore.importThemeImages(t)
         return t
     }
 }
