@@ -193,7 +193,7 @@ enum ResourceValidator {
         var previousID: UInt32?
         for i in 0..<numChars {
             let base = charsOffset + i * 20
-            let id = readUInt32(data, base)
+            let id = readUInt32LE(data, base)
             let width = readUInt16(data, base + 8)
             let height = readUInt16(data, base + 10)
             let xOffset = readInt16(data, base + 12)
@@ -252,7 +252,7 @@ enum ResourceValidator {
         guard bytes[0] == 0x69, bytes[1] == 0x63, bytes[2] == 0x6E, bytes[3] == 0x73 else {
             return Verdict(ok: false, reason: "不是有效的 ICNS 图标", height: nil)
         }
-        let declared = Int(readUInt32(data, 4))
+        let declared = Int(readUInt32BE(data, 4))
         guard declared == data.count else {
             return Verdict(ok: false, reason: "ICNS 声明大小与实际不符", height: nil)
         }
@@ -260,7 +260,7 @@ enum ResourceValidator {
         var found: [String: (Int, Int)] = [:]
         while offset < data.count - 8 {
             let type = String(bytes: bytes[offset..<(offset + 4)], encoding: .isoLatin1) ?? ""
-            let length = Int(readUInt32(data, offset + 4))
+            let length = Int(readUInt32BE(data, offset + 4))
             guard length >= 12, offset + length <= data.count else {
                 return Verdict(ok: false, reason: "ICNS 数据块越界", height: nil)
             }
@@ -336,11 +336,24 @@ enum ResourceValidator {
         return raw >= 0x8000 ? raw - 0x10000 : raw
     }
 
-    private static func readUInt32(_ data: Data, _ offset: Int) -> UInt32 {
+    /// BMF font structures are little-endian.
+    private static func readUInt32LE(_ data: Data, _ offset: Int) -> UInt32 {
         let b = [UInt8](data)
         guard offset + 3 < b.count else { return 0 }
         return UInt32(b[offset]) | (UInt32(b[offset + 1]) << 8)
             | (UInt32(b[offset + 2]) << 16) | (UInt32(b[offset + 3]) << 24)
+    }
+
+    /// ICNS container fields and PNG IHDR dimensions are big-endian. Reading
+    /// them as little-endian made every valid icon look like a size mismatch
+    /// (and every PNG dimension look absurd), so the validator rejected all
+    /// resources and OpenCanopy fell back to the text picker — the very bug
+    /// this validator was supposed to prevent.
+    private static func readUInt32BE(_ data: Data, _ offset: Int) -> UInt32 {
+        let b = [UInt8](data)
+        guard offset + 3 < b.count else { return 0 }
+        return (UInt32(b[offset]) << 24) | (UInt32(b[offset + 1]) << 16)
+            | (UInt32(b[offset + 2]) << 8) | UInt32(b[offset + 3])
     }
 
     /// Read the IHDR dimensions of a PNG slice.
@@ -352,8 +365,8 @@ enum ResourceValidator {
         guard b[from + 12] == 0x49, b[from + 13] == 0x48, b[from + 14] == 0x44, b[from + 15] == 0x52 else {
             return nil
         }
-        let width = Int(readUInt32(data, from + 16))
-        let height = Int(readUInt32(data, from + 20))
+        let width = Int(readUInt32BE(data, from + 16))
+        let height = Int(readUInt32BE(data, from + 20))
         guard width > 0, height > 0 else { return nil }
         return (width, height)
     }
