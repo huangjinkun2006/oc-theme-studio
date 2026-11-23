@@ -707,15 +707,19 @@ enum EFIActions {
                 .filter { ($0 as NSString).pathExtension.lowercased() != "json" }
             let hasImages = !imageRels.isEmpty
             let efiFontDir = oc.appendingPathComponent("Resources/Font", isDirectory: true)
-            let efiHasFont = efiIsDir(efiFontDir)
-                && !((try? FileManager.default.contentsOfDirectory(atPath: efiFontDir.path))?.isEmpty ?? true)
-            let themeHasFont = !theme.installList("font").isEmpty
 
             // OpenCore reads the boot chime from Resources/Audio, never from
             // Resources/Sound. The manifest key stays "sound"; only the on-EFI
             // folder name changes so existing theme packages need no rebuild.
             let buckets: [(String, String)] = [("Image", "image"), ("Font", "font"),
                                                 ("Label", "label"), ("Audio", "sound")]
+            // Every staged file is validated before it may reach the EFI.
+            // OpenCanopy aborts with EFI_UNSUPPORTED — and OpenCore then
+            // silently shows the built-in *text* picker — as soon as one
+            // resource is malformed. A single corrupt file therefore poisons
+            // the whole boot menu, so bad files are dropped here instead of
+            // being written.
+            var rejected: [String] = []
             for (folder, key) in buckets {
                 var seen = Set<String>()
                 let rels = theme.installList(key).filter { seen.insert($0).inserted }
@@ -727,12 +731,108 @@ enum EFIActions {
                     for c in imageComps { bucket.appendPathComponent(c, isDirectory: true) }
                 }
                 for p in paths {
+                    let verdict = ResourceValidator.validate(p)
+                    if !verdict.ok {
+                        rejected.append("\(p.lastPathComponent)（\(verdict.reason)）")
+                        continue
+                    }
                     let out = bucket.appendingPathComponent(p.lastPathComponent)
                     if efiIsFile(out) && fileSize(out) > fileSize(p) { continue }
                     try fm.createDirectory(at: out.deletingLastPathComponent(),
                                            withIntermediateDirectories: true)
                     if efiIsFile(out) { try fm.removeItem(at: out) }
                     try fm.copyItem(at: p, to: out)
+                }
+            }
+
+            // The mandatory icons are the ones OpenCanopy cannot start without:
+            // their index is below ICON_NUM_MANDATORY, so a missing or broken
+            // one aborts the whole picker. Many store packages ship only a
+            // handful of icons, and `replace` wipes the variant directory —
+            // which would delete the icons the target EFI already has.
+            // Whatever the theme does not provide is therefore topped up from
+            // the EFI's own variant directory (or the stock GoldenGate set).
+            var stageImage = stage.appendingPathComponent("Image", isDirectory: true)
+            for c in imageComps { stageImage.appendPathComponent(c, isDirectory: true) }
+            var missingMandatory: [String] = []
+            for name in ResourceValidator.mandatoryIcons {
+                let file = name + ".icns"
+                let staged = stageImage.appendingPathComponent(file)
+                if efiIsFile(staged) { continue }
+                missingMandatory.append(file)
+                var donor: URL?
+                for base in [oc.appendingPathComponent("Resources/Image", isDirectory: true)
+                                .appendingPathComponent(layout.relative, isDirectory: true),
+                            oc.appendingPathComponent("Resources/Image/Acidanthera/GoldenGate",
+                                                     isDirectory: true)] {
+                    let candidate = base.appendingPathComponent(file)
+                    if efiIsFile(candidate), ResourceValidator.validate(candidate).ok {
+                        donor = candidate
+                        break
+                    }
+                }
+                guard let source = donor else { continue }
+                try fm.createDirectory(at: stageImage, withIntermediateDirectories: true)
+                try fm.copyItem(at: source, to: staged)
+            }
+
+            // The font must survive the install. Store themes frequently ship
+            // no font at all, and a *broken* font on the EFI (which is exactly
+            // what makes OpenCanopy fall back to the text picker) must not be
+            // carried over. The theme's own font wins when it is valid,
+            // otherwise the EFI keeps the font it already has.
+            let efiFontItems = (try? fm.contentsOfDirectory(at: efiFontDir,
+                                                             includingPropertiesForKeys: nil)) ?? []
+            let efiFontBroken = efiFontItems.filter { url in
+                ["bin", "png"].contains(url.pathExtension.lowercased())
+                    && !ResourceValidator.validate(url).ok
+            }.map { $0.lastPathComponent }
+            let stagedFontItems = (try? fm.contentsOfDirectory(
+                at: stage.appendingPathComponent("Font", isDirectory: true),
+                includingPropertiesForKeys: nil)) ?? []
+            let themeFontBroken = stagedFontItems.filter { url in
+                ["bin", "png"].contains(url.pathExtension.lowercased())
+                    && !ResourceValidator.validate(url).ok
+            }.map { $0.lastPathComponent }
+            let fontAfterInstall: Bool
+            if !themeFontBroken.isEmpty {
+                // The theme's font is unusable — keep the EFI's font instead.
+                for name in themeFontBroken {
+                    try? fm.removeItem(at: stage.appendingPathComponent("Font", isDirectory: true)
+                        .appendingPathComponent(name))
+                }
+                fontAfterInstall = efiFontBroken.isEmpty && !efiFontItems.isEmpty
+            } else {
+                // Both scales of the BMF glyph table must be present and valid:
+                // OpenCanopy aborts the whole picker when either is missing.
+                let stagedFont = stage.appendingPathComponent("Font", isDirectory: true)
+                func fontOK(_ name: String) -> Bool {
+                    let url = stagedFont.appendingPathComponent(name)
+                    guard efiIsFile(url) else { return false }
+                    return ResourceValidator.validate(url).ok
+                }
+                let themeHasBoth = fontOK("Font_1x.bin") && fontOK("Font_2x.bin")
+                if themeHasBoth {
+                    fontAfterInstall = true
+                } else {
+                    // The theme ships no usable font pair — fall back to the
+                    // EFI's own font, provided that one is intact.
+                    fontAfterInstall = efiFontBroken.isEmpty
+                        && efiFontItems.contains { $0.lastPathComponent == "Font_1x.bin" }
+                        && efiFontItems.contains { $0.lastPathComponent == "Font_2x.bin" }
+                    if fontAfterInstall {
+                        for name in ["Font_1x.bin", "Font_2x.bin"] {
+                            let dst = stagedFont.appendingPathComponent(name)
+                            let src = efiFontDir.appendingPathComponent(name)
+                            if !efiIsFile(dst), efiIsFile(src),
+                               ResourceValidator.validate(src).ok {
+                                try? fm.createDirectory(at: stagedFont,
+                                                       withIntermediateDirectories: true)
+                                try? fm.removeItem(at: dst)
+                                try? fm.copyItem(at: src, to: dst)
+                            }
+                        }
+                    }
                 }
             }
 
@@ -798,8 +898,18 @@ enum EFIActions {
             if enablePicker && !hasImages {
                 warning += "\n⚠️ 该主题没有任何图片资源，图形选取器无法加载，已保留原有 PickerMode（请先在编辑器里添加背景与图标，或用「＋ 新建」从 EFI 复制主题）。"
             }
-            if enablePicker && hasImages && !efiHasFont && !themeHasFont {
-                warning += "\n⚠️ 目标 EFI 与主题都缺少 Resources/Font，启动项文字可能无法显示，请从 OpenCore 复制 Resources/Font 到 EFI。"
+            if enablePicker && hasImages && !fontAfterInstall {
+                warning += "\n⚠️ 目标 EFI 与主题都缺少可用的 Resources/Font 字体，启动项文字无法显示，重启会回退到文本菜单。请从 OpenCore 复制 Resources/Font 到 EFI。"
+            }
+            if !rejected.isEmpty {
+                let list = rejected.prefix(6).joined(separator: "、")
+                let more = rejected.count > 6 ? " 等 \(rejected.count) 个" : ""
+                warning += "\n⚠️ 已跳过 \(rejected.count) 个损坏的资源（\(list)\(more)），未写入 EFI。"
+            }
+            if !missingMandatory.isEmpty {
+                let list = missingMandatory.prefix(6).joined(separator: "、")
+                let more = missingMandatory.count > 6 ? " 等 \(missingMandatory.count) 个" : ""
+                warning += "\n⚠️ 主题缺少必需图标（\(list)\(more)），已尝试用目标 EFI 现有图标补齐；若仍缺失，重启会回退到文本菜单。"
             }
             return ActionResult(ok: true,
                                 message: "已把「\(theme.name)」写入 EFI/OC/Resources/Image/\(layout.relative)，"

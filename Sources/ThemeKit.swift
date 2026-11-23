@@ -55,6 +55,18 @@ private func isUI(_ name: String) -> Bool {
     return uiKeywords.contains { n.contains($0) }
 }
 
+/// OpenCanopy's font set is a *pair*: the BMF glyph table (`Font_1x.bin` /
+/// `Font_2x.bin`) plus the matching PNG atlas it indexes into. The atlas is
+/// therefore not a generic image — it belongs in `Resources/Font/` next to
+/// the `.bin`, otherwise the glyph offsets in the BMF point into a different
+/// picture and the boot entry labels render garbage (or the picker aborts).
+/// Detected by name because the atlas is a plain PNG with no magic marker.
+private func isFontAtlas(_ name: String) -> Bool {
+    let n = (name as NSString).deletingPathExtension.lowercased()
+    if n.hasPrefix("font_") && (n.hasSuffix("1x") || n.hasSuffix("2x")) { return true }
+    return n == "font_1x" || n == "font_2x"
+}
+
 /// Exposed to the asset library so its「界面元素」filter matches exactly how
 /// buildManifest() will classify the very same file name once it is written
 /// into a theme. Keeping one source of truth avoids categories drifting apart.
@@ -205,7 +217,9 @@ func buildManifest(_ themeDir: URL, name: String, source: String) -> [String: An
         let low = p.deletingPathExtension().lastPathComponent.lowercased()
         let e = ext(p)
         if imageExt.contains(e) {
-            if low.contains("background") || ["bg", "wallpaper", "backdrop"].contains(low) {
+            if isFontAtlas(p.lastPathComponent) {
+                fonts.append(r)          // PNG atlas -> Resources/Font/
+            } else if low.contains("background") || ["bg", "wallpaper", "backdrop"].contains(low) {
                 backgrounds.append(r)
             } else if isUI(low) {
                 uiAssets.append(r)
