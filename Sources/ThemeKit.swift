@@ -61,7 +61,7 @@ private func isUI(_ name: String) -> Bool {
 /// the `.bin`, otherwise the glyph offsets in the BMF point into a different
 /// picture and the boot entry labels render garbage (or the picker aborts).
 /// Detected by name because the atlas is a plain PNG with no magic marker.
-private func isFontAtlas(_ name: String) -> Bool {
+func isFontAtlas(_ name: String) -> Bool {
     let n = (name as NSString).deletingPathExtension.lowercased()
     if n.hasPrefix("font_") && (n.hasSuffix("1x") || n.hasSuffix("2x")) { return true }
     return n == "font_1x" || n == "font_2x"

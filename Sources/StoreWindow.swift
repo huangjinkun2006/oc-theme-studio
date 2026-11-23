@@ -872,9 +872,15 @@ final class StoreView: NSView {
             }
             downloaded[t.id] = theme
             detail.localTheme = theme
+            // Automatically add this theme's icons / wallpapers to the asset
+            // library so they can be reused in other themes. Content-hash
+            // de-duplication means re-downloading the same theme adds nothing.
+            let addedAssets = AssetLibraryStore.importThemeImages(theme)
             renderGrid()
             status.stringValue = "已下载「\(theme.name)」到主题库，可点「应用主题」。"
-            detail.hint.stringValue = "已加入本机主题库，点「应用主题」写入 EFI。"
+            detail.hint.stringValue = addedAssets > 0
+                ? "已加入本机主题库，并将 \(addedAssets) 个图标/背景加入素材库。"
+                : "已加入本机主题库，点「应用主题」写入 EFI。"
         } catch {
             status.stringValue = "下载处理失败：\(error.localizedDescription)"
             detail.hint.stringValue = error.localizedDescription

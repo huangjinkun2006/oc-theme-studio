@@ -232,6 +232,99 @@ enum AssetLibraryStore {
         return n
     }
 
+    /// Folder under Assets/ that holds images pulled from downloaded themes.
+    /// Keeping them in per-theme subfolders avoids the "same icon name in ten
+    /// themes overwrites itself" problem (Apple.icns, Windows.icns, ...).
+    static let downloadedThemesFolder = "下载主题"
+
+    /// FNV-1a 64-bit content hash. Cheap, dependency-free and stable across
+    /// runs — enough to detect that the very same icon was already imported.
+    private static func contentHash(_ url: URL) -> UInt64? {
+        guard let data = try? Data(contentsOf: url) else { return nil }
+        var hash: UInt64 = 14695981039346656037
+        for byte in data {
+            hash ^= UInt64(byte)
+            hash &*= 1099511628211
+        }
+        return hash
+    }
+
+    /// Import the icons and wallpapers of a freshly downloaded theme into the
+    /// user asset library. Scans the whole theme directory (a manifest only
+    /// lists the first 24 icons, so it would miss most of a real theme), keeps
+    /// only image files, skips store preview shots and font atlases, and
+    /// de-duplicates by content so re-downloading a theme adds nothing.
+    ///
+    /// - Returns: number of newly added files.
+    @discardableResult
+    static func importThemeImages(_ theme: Theme) -> Int {
+        let fm = FileManager.default
+        let images = Paths.assets.appendingPathComponent(downloadedThemesFolder,
+                                                         isDirectory: true)
+        try? fm.createDirectory(at: images, withIntermediateDirectories: true)
+
+        // Hashes of everything already in the library, bundled + downloaded,
+        // so an icon identical to a bundled one is not duplicated.
+        var seen: Set<UInt64> = []
+        func collectHashes(_ dir: URL?) {
+            guard let d = dir, fm.fileExists(atPath: d.path) else { return }
+            guard let e = fm.enumerator(at: d, includingPropertiesForKeys: nil,
+                                        options: [.skipsHiddenFiles]) else { return }
+            for case let u as URL in e {
+                var isDir: ObjCBool = false
+                guard fm.fileExists(atPath: u.path, isDirectory: &isDir), !isDir.boolValue,
+                      imageExt.contains(u.pathExtension.lowercased()),
+                      let h = contentHash(u) else { continue }
+                seen.insert(h)
+            }
+        }
+        collectHashes(Paths.assets)
+        if let root = ThemePreset.root {
+            for sub in ["wallpapers", "icons", "defaults"] {
+                collectHashes(root.appendingPathComponent(sub, isDirectory: true))
+            }
+        }
+
+        // Per-theme destination, named after the theme but sanitised.
+        let rawName = theme.name.trimmingCharacters(in: .whitespacesAndNewlines)
+        var safe = rawName.isEmpty ? theme.id : rawName
+        for ch in ["/", ":", "\\", "*", "?", "\"", "<", ">", "|"] {
+            safe = safe.replacingOccurrences(of: ch, with: "_")
+        }
+        safe = String(safe.prefix(60))
+        let destDir = images.appendingPathComponent(safe, isDirectory: true)
+        try? fm.createDirectory(at: destDir, withIntermediateDirectories: true)
+
+        var added = 0
+        guard let e = fm.enumerator(at: theme.dir, includingPropertiesForKeys: nil,
+                                    options: [.skipsHiddenFiles]) else { return 0 }
+        for case let u as URL in e {
+            var isDir: ObjCBool = false
+            guard fm.fileExists(atPath: u.path, isDirectory: &isDir), !isDir.boolValue else { continue }
+            let leaf = u.lastPathComponent
+            let ext = u.pathExtension.lowercased()
+            guard imageExt.contains(ext), !leaf.hasPrefix("."), !leaf.hasPrefix("._") else { continue }
+            // Store preview shots and font atlases are not reusable artwork.
+            let low = leaf.lowercased()
+            if low.hasPrefix("cover") || low.hasPrefix("preview") || low.hasPrefix("screenshot")
+                || low.hasPrefix("thumbnail") || isFontAtlas(leaf) { continue }
+            guard let h = contentHash(u), seen.insert(h).inserted else { continue }
+
+            var dst = destDir.appendingPathComponent(leaf)
+            var i = 2
+            let stem = (leaf as NSString).deletingPathExtension
+            while fm.fileExists(atPath: dst.path) {
+                dst = destDir.appendingPathComponent("\(stem) \(i).\(u.pathExtension)")
+                i += 1
+            }
+            do {
+                try fm.copyItem(at: u, to: dst)
+                added += 1
+            } catch { /* keep going — one bad file must not abort the import */ }
+        }
+        return added
+    }
+
     static func remove(_ item: AssetItem) throws {
         guard item.isCustom else { throw AppError.message("内置素材不能删除") }
         try FileManager.default.removeItem(at: item.url)
