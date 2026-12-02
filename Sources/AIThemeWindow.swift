@@ -2,13 +2,19 @@ import AppKit
 
 // MARK: - Settings sheet
 
-private final class AISettingsPanel: NSView {
+final class AISettingsPanel: NSView {
     override var isFlipped: Bool { true }
     let presetPopup = NSPopUpButton()
     let baseField = UI.field("https://api.deepseek.com/v1")
     let modelField = UI.field("deepseek-chat")
     let keyField = NSSecureTextField(string: "")
+    let fetchBtn = NSButton(title: "读取模型", target: nil, action: nil)
+    let testBtn = NSButton(title: "测试模型", target: nil, action: nil)
+    let modelPopup = NSPopUpButton()
     let note = UI.label("", size: 10, color: .secondaryLabelColor)
+
+    private var fetchedModels: [String] = []
+    private var busy = false
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -19,19 +25,35 @@ private final class AISettingsPanel: NSView {
         presetPopup.addItem(withTitle: "自定义")
         presetPopup.target = self
         presetPopup.action = #selector(presetChanged)
-        keyField.placeholderString = "API Key（仅保存在本机）"
+
+        keyField.placeholderString = "API Key（本机 Magpie 无需填写）"
         keyField.font = .systemFont(ofSize: 12)
         keyField.bezelStyle = .roundedBezel
+
+        fetchBtn.bezelStyle = .rounded
+        fetchBtn.font = .systemFont(ofSize: 11)
+        fetchBtn.target = self
+        fetchBtn.action = #selector(loadModelsTapped)
+
+        testBtn.bezelStyle = .rounded
+        testBtn.font = .systemFont(ofSize: 11)
+        testBtn.target = self
+        testBtn.action = #selector(testModelTapped)
+
+        modelPopup.target = self
+        modelPopup.action = #selector(modelPicked)
+
         note.stringValue = """
-        兼容 OpenAI /chat/completions 的接口。密钥只写入 \
-        ~/Library/Application Support/OCThemeStudio/ai.json（权限 600），不会上传。\
-        不填或不可用时自动回退本地智能引擎，不影响一键生成。
+        兼容 OpenAI /chat/completions 的接口。选择 Magpie 会自动读取模型；\
+        改完模型可点“测试模型”验证连通性。密钥只写入本机 ai.json（权限 600）。
         """
         note.lineBreakMode = .byWordWrapping
         note.maximumNumberOfLines = 4
-        for v in [presetPopup, baseField, modelField, keyField, note] as [NSView] {
+        for v in [presetPopup, baseField, modelField, fetchBtn, testBtn,
+                  keyField, modelPopup, note] as [NSView] {
             addSubview(v)
         }
+        populateModels(preferred: nil)
     }
     required init?(coder: NSCoder) { fatalError("init(coder:) unsupported") }
 
@@ -41,6 +63,20 @@ private final class AISettingsPanel: NSView {
         keyField.stringValue = s.apiKey
         let idx = AISettings.presets.firstIndex { $0.url == s.baseURL } ?? AISettings.presets.count
         presetPopup.selectItem(at: idx)
+        fetchedModels = s.availableModels
+        populateModels(preferred: s.model)
+        // Local gateways need no key, so reading their models on open is safe.
+        if s.isLoopbackEndpoint && !s.baseURL.isEmpty {
+            loadModels(auto: true)
+        }
+    }
+
+    private func endpointSettings() -> AISettings {
+        var s = AISettings()
+        s.baseURL = baseField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        s.model = modelField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        s.apiKey = keyField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        return s
     }
 
     @objc private func presetChanged() {
@@ -49,14 +85,113 @@ private final class AISettingsPanel: NSView {
         let p = AISettings.presets[i]
         baseField.stringValue = p.url
         modelField.stringValue = p.model
+        fetchedModels = []
+        populateModels(preferred: p.model)
+        loadModels(auto: true)
+    }
+
+    @objc private func loadModelsTapped() { loadModels(auto: false) }
+
+    private func setBusy(_ value: Bool) {
+        busy = value
+        fetchBtn.isEnabled = !value
+        testBtn.isEnabled = !value
+    }
+
+    private func loadModels(auto: Bool) {
+        guard !busy else { return }
+        let s = endpointSettings()
+        guard !s.baseURL.isEmpty else {
+            note.stringValue = "请先填写 API 地址。"
+            return
+        }
+        if !s.allowsAnonymousAccess && s.apiKey.isEmpty {
+            note.stringValue = "读取远程模型需要先填写 API Key；本机 Magpie 无需填写。"
+            return
+        }
+        setBusy(true)
+        note.stringValue = auto
+            ? "正在自动读取 \(s.baseURL)/models …"
+            : "正在读取 \(s.baseURL)/models …"
+        AIThemeEngine.fetchModels(settings: s) { [weak self] result in
+            DispatchQueue.main.async {
+                guard let self = self else { return }
+                self.setBusy(false)
+                switch result {
+                case .success(let ids):
+                    self.fetchedModels = ids
+                    self.populateModels(preferred: s.model)
+                    self.note.stringValue = "已读取 \(ids.count) 个可用模型，当前：\(self.modelField.stringValue)。"
+                case .failure(let e):
+                    self.note.stringValue = "读取模型失败：\(e.localizedDescription)。可手动填写模型名。"
+                }
+            }
+        }
+    }
+
+    @objc private func testModelTapped() { testModel() }
+
+    private func testModel() {
+        guard !busy else { return }
+        let s = endpointSettings()
+        guard !s.baseURL.isEmpty else {
+            note.stringValue = "请先填写 API 地址。"
+            return
+        }
+        guard !s.model.isEmpty else {
+            note.stringValue = "请先填写或选择一个模型。"
+            return
+        }
+        if !s.allowsAnonymousAccess && s.apiKey.isEmpty {
+            note.stringValue = "测试远程模型需要先填写 API Key；本机 Magpie 无需填写。"
+            return
+        }
+        setBusy(true)
+        note.stringValue = "正在测试 \(s.model) …"
+        AIThemeEngine.testModel(settings: s) { [weak self] result in
+            DispatchQueue.main.async {
+                guard let self = self else { return }
+                self.setBusy(false)
+                switch result {
+                case .success(let preview):
+                    self.note.stringValue = "测试成功 · \(s.model)：\(preview)"
+                case .failure(let e):
+                    self.note.stringValue = "测试失败：\(e.localizedDescription)"
+                }
+            }
+        }
+    }
+
+    private func populateModels(preferred: String?) {
+        modelPopup.removeAllItems()
+        if fetchedModels.isEmpty {
+            modelPopup.addItem(withTitle: "可用模型（点击“读取模型”）")
+            return
+        }
+        modelPopup.addItem(withTitle: "可用模型 · \(fetchedModels.count) 个")
+        modelPopup.addItems(withTitles: fetchedModels)
+        let wanted = preferred ?? modelField.stringValue
+        if let i = fetchedModels.firstIndex(of: wanted) {
+            modelPopup.selectItem(at: i + 1)
+        } else {
+            modelPopup.selectItem(at: 0)
+        }
+    }
+
+    @objc private func modelPicked() {
+        let i = modelPopup.indexOfSelectedItem - 1
+        guard i >= 0, i < fetchedModels.count else { return }
+        modelField.stringValue = fetchedModels[i]
+        note.stringValue = "已选择模型：\(fetchedModels[i])"
     }
 
     func read(_ current: AISettings) -> AISettings {
-        var s = current
-        s.baseURL = baseField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
-        s.model = modelField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
-        s.apiKey = keyField.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
-        if s.model.isEmpty { s.model = "deepseek-chat" }
+        var s = endpointSettings()
+        s.enabled = current.enabled
+        s.availableModels = fetchedModels.isEmpty ? current.availableModels : fetchedModels
+        if s.model.isEmpty {
+            s.model = s.isMagpieGateway ? "copilot/auto" : "deepseek-chat"
+        }
         return s
     }
 
@@ -65,9 +200,12 @@ private final class AISettingsPanel: NSView {
         let w = bounds.width
         presetPopup.frame = NSRect(x: 0, y: 4, width: w, height: 26)
         baseField.frame = NSRect(x: 0, y: 38, width: w, height: 24)
-        modelField.frame = NSRect(x: 0, y: 70, width: (w - 10) / 2, height: 24)
-        keyField.frame = NSRect(x: (w + 10) / 2, y: 70, width: (w - 10) / 2, height: 24)
-        note.frame = NSRect(x: 0, y: 104, width: w, height: 62)
+        modelField.frame = NSRect(x: 0, y: 70, width: max(80, w - 154), height: 24)
+        fetchBtn.frame = NSRect(x: w - 150, y: 69, width: 70, height: 26)
+        testBtn.frame = NSRect(x: w - 74, y: 69, width: 70, height: 26)
+        keyField.frame = NSRect(x: 0, y: 102, width: w, height: 24)
+        modelPopup.frame = NSRect(x: 0, y: 134, width: w, height: 26)
+        note.frame = NSRect(x: 0, y: 168, width: w, height: 62)
     }
 }
 
@@ -90,6 +228,11 @@ final class AIThemeRootView: NSView {
     let iconStylePopup = NSPopUpButton()
     let bgStyleLbl = UI.label("背景画面", size: 11, color: .secondaryLabelColor)
     let bgStylePopup = NSPopUpButton()
+    let bgUploadTitle = UI.section("自定义背景 · 上传图片自动适配图标配色")
+    let bgUploadBtn = UI.button("上传背景图…", height: 26)
+    let bgThumb = NSImageView()
+    let bgClearBtn = UI.button("清除", height: 26)
+    let bgMatchF = UI.label("", size: 10.5, color: .secondaryLabelColor)
 
     let aiTitle = UI.section("AI 增强 · 可选")
     let llmChk = UI.checkbox("使用大模型理解提示词", on: false)
@@ -140,6 +283,14 @@ final class AIThemeRootView: NSView {
         iconStylePopup.toolTip = "在原有系统图标造型上叠加不同风格；「自动」会跟随壁纸风格选择。"
         bgStylePopup.addItems(withTitles: AIBackgroundStyle.allCases.map { $0.title })
         bgStylePopup.toolTip = "默认「自动」会画出真实场景背景；想要干净的纯色就选最后一项「纯色渐变」。"
+        bgUploadBtn.toolTip = "选一张自己的壁纸：用它当启动背景，并从中提取配色给图标染色。"
+        bgThumb.imageScaling = .scaleProportionallyUpOrDown
+        bgThumb.wantsLayer = true
+        bgThumb.layer?.cornerRadius = 4
+        bgThumb.layer?.borderWidth = 1
+        bgThumb.layer?.borderColor = NSColor.separatorColor.cgColor
+        bgThumb.isHidden = true
+        bgClearBtn.isHidden = true
         llmNote.stringValue = "未启用大模型时由本地智能引擎解析提示词，完全离线可用。"
 
         previewImage.imageScaling = .scaleProportionallyUpOrDown
@@ -154,6 +305,7 @@ final class AIThemeRootView: NSView {
         var views: [NSView] = [promptTitle, promptScroll, styleTitle, optionTitle,
                               iconPopup, restyleChk, iconStyleLbl, iconStylePopup,
                               bgStyleLbl, bgStylePopup,
+                              bgUploadTitle, bgUploadBtn, bgThumb, bgClearBtn, bgMatchF,
                               aiTitle, llmChk, settingsBtn, llmNote,
                               previewTitle, previewImage, nameF, infoF, swatchTitle,
                               engineF, bottomLine, statusF, inspireBtn, generateBtn,
@@ -189,10 +341,17 @@ final class AIThemeRootView: NSView {
         iconStylePopup.frame = NSRect(x: pad + 72, y: top + 388, width: leftW - 72, height: 26)
         bgStyleLbl.frame = NSRect(x: pad, y: top + 426, width: 70, height: 20)
         bgStylePopup.frame = NSRect(x: pad + 72, y: top + 422, width: leftW - 72, height: 26)
-        aiTitle.frame = NSRect(x: pad, y: top + 460, width: leftW, height: 15)
-        llmChk.frame = NSRect(x: pad, y: top + 480, width: 190, height: 20)
-        settingsBtn.frame = NSRect(x: pad + 200, y: top + 478, width: 110, height: 24)
-        llmNote.frame = NSRect(x: pad, y: top + 508, width: leftW, height: 34)
+        bgUploadTitle.frame = NSRect(x: pad, y: top + 456, width: leftW, height: 15)
+        bgUploadBtn.frame = NSRect(x: pad, y: top + 476, width: 124, height: 26)
+        bgThumb.frame = NSRect(x: pad + 132, y: top + 472, width: 64, height: 34)
+        bgClearBtn.frame = NSRect(x: pad + 204, y: top + 476, width: 56, height: 26)
+        bgMatchF.frame = NSRect(x: pad + 268, y: top + 470, width: leftW - 268, height: 38)
+        bgMatchF.lineBreakMode = .byWordWrapping
+        bgMatchF.maximumNumberOfLines = 2
+        aiTitle.frame = NSRect(x: pad, y: top + 514, width: leftW, height: 15)
+        llmChk.frame = NSRect(x: pad, y: top + 534, width: 190, height: 20)
+        settingsBtn.frame = NSRect(x: pad + 200, y: top + 532, width: 110, height: 24)
+        llmNote.frame = NSRect(x: pad, y: top + 562, width: leftW, height: 34)
         llmNote.lineBreakMode = .byWordWrapping
         llmNote.maximumNumberOfLines = 2
 
@@ -231,7 +390,7 @@ final class AIThemeRootView: NSView {
 
 // MARK: - Window controller
 
-final class AIThemeWindowController: NSWindowController, NSWindowDelegate {
+final class AIThemeWindowController: NSWindowController, NSWindowDelegate, EmbeddablePanel {
 
     var onSaved: ((String) -> Void)?
     var onClose: (() -> Void)?
@@ -240,15 +399,35 @@ final class AIThemeWindowController: NSWindowController, NSWindowDelegate {
     private var settings = AISettings.load()
     private var busy = false
 
-    private var root: AIThemeRootView { window!.contentView as! AIThemeRootView }
+    // MARK: EmbeddablePanel
+    var onDismissRequest: (() -> Void)?
+    var embeddedMode = false
+
+    /// 首次访问时缓存，内嵌后内容视图已从窗口摘走也不会崩。
+    private var cachedRoot: AIThemeRootView?
+    private var root: AIThemeRootView {
+        if let r = cachedRoot { return r }
+        let r = window!.contentView as! AIThemeRootView
+        cachedRoot = r
+        return r
+    }
+
+    func detachContentView() -> NSView? {
+        let r = root
+        if window?.contentView === r { window?.contentView = NSView(frame: .zero) }
+        return r
+    }
+
+    /// 弹窗 / sheet 要挂在真正可见的窗口上（内嵌时是自己的窗口已经不可见）。
+    private var visibleWindow: NSWindow? { root.window ?? window }
 
     convenience init() {
         let window = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 1000, height: 700),
+            contentRect: NSRect(x: 0, y: 0, width: 1000, height: 740),
             styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
             backing: .buffered, defer: false)
         window.title = "AI 主题生成器"
-        window.minSize = NSSize(width: 940, height: 650)
+        window.minSize = NSSize(width: 940, height: 700)
         window.center()
         window.setFrameAutosaveName("OCThemeStudioSwiftAITheme")
         self.init(window: window)
@@ -265,7 +444,9 @@ final class AIThemeWindowController: NSWindowController, NSWindowDelegate {
                          (r.rerollBtn, #selector(reroll)),
                          (r.saveBtn, #selector(saveToLibrary)),
                          (r.closeBtn, #selector(closeWindow)),
-                         (r.settingsBtn, #selector(openSettings))] as [(NSButton, Selector)] {
+                         (r.settingsBtn, #selector(openSettings)),
+                         (r.bgUploadBtn, #selector(uploadBackground)),
+                         (r.bgClearBtn, #selector(clearBackground))] as [(NSButton, Selector)] {
             b.target = self; b.action = sel
         }
         for b in r.styleButtons {
@@ -302,6 +483,15 @@ final class AIThemeWindowController: NSWindowController, NSWindowDelegate {
     // MARK: Generation
 
     private func apply(_ d: AIThemeDesign, note: String) {
+        var d = d
+        // Once a custom background is loaded, every subsequent generation
+        // (inspire / reroll / prompt) keeps using it and its extracted palette.
+        if design.customBackgroundURL != nil, d.customBackgroundURL == nil {
+            d.customBackgroundURL = design.customBackgroundURL
+            d.palette = design.palette
+            d.accent = design.accent
+            d.glow = design.glow
+        }
         design = d
         let r = root
         r.previewImage.image = AIThemeRenderer.preview(d)
@@ -342,7 +532,8 @@ final class AIThemeWindowController: NSWindowController, NSWindowDelegate {
 
     private func generate(prompt: String, allowLLM: Bool = true) {
         guard !busy else { return }
-        if allowLLM && settings.enabled && !settings.apiKey.isEmpty {
+        if allowLLM && settings.enabled &&
+            (!settings.apiKey.isEmpty || settings.allowsAnonymousAccess) {
             busy = true
             root.saveBtn.isEnabled = false
             status("正在咨询大模型…")
@@ -359,8 +550,10 @@ final class AIThemeWindowController: NSWindowController, NSWindowDelegate {
                 }
             }
         } else {
+            let missingKey = settings.enabled && settings.apiKey.isEmpty &&
+                !settings.allowsAnonymousAccess
             apply(AIThemeEngine.design(prompt: prompt),
-                  note: settings.enabled && settings.apiKey.isEmpty
+                  note: missingKey
                     ? "未填写 API Key，已使用本地智能引擎"
                     : "本地智能引擎已生成 · 可保存或换个感觉")
         }
@@ -404,24 +597,78 @@ final class AIThemeWindowController: NSWindowController, NSWindowDelegate {
         apply(design, note: "已更新主题选项 · 预览已刷新")
     }
 
+    // MARK: Custom background -> palette
+
+    @objc private func uploadBackground() {
+        guard let win = visibleWindow else { return }
+        let p = NSOpenPanel()
+        p.message = "选择一张背景图：将用它作启动背景，并自动提取配色适配图标"
+        p.canChooseFiles = true; p.canChooseDirectories = false
+        p.allowsMultipleSelection = false
+        Design.FileType.allow(["png", "jpg", "jpeg", "webp", "tif", "tiff"], on: p)
+        p.beginSheetModal(for: win) { [weak self] resp in
+            guard let self = self, resp == .OK, let url = p.url else { return }
+            self.applyBackground(url)
+        }
+    }
+
+    private func applyBackground(_ url: URL) {
+        guard let pal = AIPaletteExtractor.extract(from: url) else {
+            status("无法从这张图片提取配色，请换一张试试")
+            return
+        }
+        var d = design
+        d.customBackgroundURL = url.path
+        d.palette = pal.base
+        d.accent = pal.accent
+        d.glow = pal.glow
+        d.restyleIcons = true
+        d.engine = "上传背景 · 配色自动适配"
+        d.fromLLM = false
+        root.bgThumb.image = NSImage(contentsOf: url)
+        root.bgThumb.isHidden = false
+        root.bgClearBtn.isHidden = false
+        root.bgMatchF.stringValue = "已从背景提取 \(pal.base.count) 色渐变 + 高亮色，图标将按此配色重新着色。"
+        apply(d, note: "已按上传背景适配配色与图标 · 可保存")
+    }
+
+    @objc private func clearBackground() {
+        design.customBackgroundURL = nil   // clear before apply so it is not re-inherited
+        var d = design
+        d.customBackgroundURL = nil
+        root.bgThumb.image = nil
+        root.bgThumb.isHidden = true
+        root.bgClearBtn.isHidden = true
+        root.bgMatchF.stringValue = ""
+        apply(d, note: "已清除自定义背景，恢复生成的背景画面")
+    }
+
     @objc private func llmToggled() {
         settings.enabled = root.llmChk.state == .on
         settings.save()
         updateLLMLabels()
-        status(settings.enabled ? "已启用大模型增强，请在「设置…」里填写密钥" : "已切换为本地智能引擎")
-        if settings.enabled && settings.apiKey.isEmpty { openSettings() }
+        if !settings.enabled {
+            status("已切换为本地智能引擎")
+        } else if settings.allowsAnonymousAccess {
+            status("已启用本机大模型网关，无需填写密钥")
+        } else {
+            status("已启用大模型增强，请在「设置…」里填写密钥")
+        }
+        if settings.enabled && settings.apiKey.isEmpty && !settings.allowsAnonymousAccess {
+            openSettings()
+        }
     }
 
     @objc private func openSettings() {
-        let panel = AISettingsPanel(frame: NSRect(x: 0, y: 0, width: 360, height: 170))
+        let panel = AISettingsPanel(frame: NSRect(x: 0, y: 0, width: 400, height: 238))
         panel.configure(settings)
         let a = NSAlert()
         a.messageText = "大模型设置"
-        a.informativeText = "填写任意 OpenAI 兼容接口即可让提示词理解更准确。"
+        a.informativeText = "可选 Magpie 本机网关，自动读取可用模型；也可填写任意 OpenAI 兼容接口。"
         a.accessoryView = panel
         a.addButton(withTitle: "保存")
         a.addButton(withTitle: "取消")
-        guard let w = window else { return }
+        guard let w = visibleWindow else { return }
         a.beginSheetModal(for: w) { [weak self] resp in
             guard resp == .alertFirstButtonReturn, let self = self else { return }
             self.settings = panel.read(self.settings)
@@ -444,11 +691,11 @@ final class AIThemeWindowController: NSWindowController, NSWindowDelegate {
             a.informativeText = error.localizedDescription
             a.alertStyle = .critical
             a.addButton(withTitle: "好")
-            if let w = window { a.beginSheetModal(for: w, completionHandler: nil) }
+            if let w = visibleWindow { a.beginSheetModal(for: w, completionHandler: nil) }
         }
     }
 
-    @objc private func closeWindow() { window?.close() }
+    @objc private func closeWindow() { requestDismiss() }
 
     func windowWillClose(_ notification: Notification) { onClose?() }
 

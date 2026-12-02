@@ -400,14 +400,14 @@ final class BootSimView: NSView {
             case 53: // Esc
                 onExit?()
             case 36, 76: // Enter / Return
-                let icons = theme?.icons ?? []
+                let icons = theme?.bootEntries ?? []
                 let label = (icons.indices.contains(picker.selectedIndex)
                     ? icons[picker.selectedIndex].label : "选中项")
                 startBoot(label)
             case 123: // Left
                 picker.selectedIndex = max(0, picker.selectedIndex - 1)
             case 124: // Right
-                picker.selectedIndex = min((theme?.icons.count ?? 1) - 1, picker.selectedIndex + 1)
+                picker.selectedIndex = min((theme?.bootEntries.count ?? 1) - 1, picker.selectedIndex + 1)
             default:
                 break
             }

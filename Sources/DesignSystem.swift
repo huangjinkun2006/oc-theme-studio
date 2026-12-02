@@ -1,0 +1,107 @@
+import AppKit
+import UniformTypeIdentifiers
+
+// MARK: - Design tokens
+//
+// Single source of truth for the app's native (non-store, non-boot-preview)
+// chrome. The store keeps its own bright `StorePalette` on purpose, and boot
+// previews keep their fixed artwork colours; neither is overridden here.
+// This file only centralises values that were previously scattered as magic
+// numbers across the UI factories and window builders.
+
+enum Design {
+
+    /// Typography scale. Values match the old literals so adoption is visually
+    /// neutral; new code should use these names instead of raw point sizes.
+    enum Font {
+        static let micro: CGFloat = 9.5
+        static let caption: CGFloat = 10
+        static let captionStrong: CGFloat = 10.5
+        static let small: CGFloat = 11
+        static let smallStrong: CGFloat = 11.5
+        static let body: CGFloat = 12
+        static let bodyStrong: CGFloat = 12.5
+        static let title: CGFloat = 13
+        static let headline: CGFloat = 16
+
+        static func regular(_ size: CGFloat = body) -> NSFont {
+            .systemFont(ofSize: size)
+        }
+        static func medium(_ size: CGFloat = body) -> NSFont {
+            .systemFont(ofSize: size, weight: .medium)
+        }
+        static func semibold(_ size: CGFloat = body) -> NSFont {
+            .systemFont(ofSize: size, weight: .semibold)
+        }
+        static func mono(_ size: CGFloat = body) -> NSFont {
+            .monospacedSystemFont(ofSize: size, weight: .regular)
+        }
+    }
+
+    /// Spacing scale used by form/card/toolbar layouts.
+    enum Space {
+        static let xs: CGFloat = 4
+        static let sm: CGFloat = 8
+        static let md: CGFloat = 10
+        static let lg: CGFloat = 12
+        static let xl: CGFloat = 14
+        static let xxl: CGFloat = 20
+    }
+
+    /// Corner radii. Old literals spanned 3...12; these are the canonical
+    /// buckets. Values stay within the original range to avoid visual jumps.
+    enum Radius {
+        static let badge: CGFloat = 4
+        static let thumb: CGFloat = 5
+        static let control: CGFloat = 6
+        static let table: CGFloat = 7
+        static let card: CGFloat = 8
+        static let panel: CGFloat = 12
+    }
+
+    /// Semantic colours for native chrome. Dynamic colours follow the system
+    /// appearance; status colours use the system palette for the same reason.
+    enum Color {
+        static let text = NSColor.labelColor
+        static let textSecondary = NSColor.secondaryLabelColor
+        static let textTertiary = NSColor.tertiaryLabelColor
+        static let background = NSColor.windowBackgroundColor
+        static let surface = NSColor.controlBackgroundColor
+        static let separator = NSColor.separatorColor
+        static let accent = NSColor.controlAccentColor
+        static let success = NSColor.systemGreen
+        static let warning = NSColor.systemOrange
+        static let danger = NSColor.systemRed
+        static let info = NSColor.systemBlue
+
+        /// 语义化语气，供状态文字统一取色（normal / success / danger）。
+        enum Tone { case normal, success, danger }
+    }
+
+    /// Creates a fixed calibrated colour from a 6-digit hex string, so the
+    /// store's light palette can be written exactly like the web CSS tokens.
+    static func hex(_ rgb: String, alpha: CGFloat = 1) -> NSColor {
+        guard rgb.count == 6, let v = UInt32(rgb, radix: 16) else {
+            return .controlBackgroundColor
+        }
+        return NSColor(calibratedRed: CGFloat((v >> 16) & 0xff) / 255,
+                       green: CGFloat((v >> 8) & 0xff) / 255,
+                       blue: CGFloat(v & 0xff) / 255, alpha: alpha)
+    }
+
+    /// Utility types used by the app's file panels. Centralised so every
+    /// panel uses the same modern `allowedContentTypes` path (no deprecated
+    /// `allowedFileTypes`).
+    enum FileType {
+        static func contentTypes(_ extensions: [String]) -> [UTType] {
+            extensions.compactMap { UTType(filenameExtension: $0) }
+        }
+
+        /// Applies a set of allowed extensions to a panel using the modern API.
+        /// Unknown extensions still produce a dynamic UTType on macOS 11+.
+        static func allow(_ extensions: [String], on panel: NSSavePanel) {
+            let types = contentTypes(extensions)
+            if !types.isEmpty { panel.allowedContentTypes = types }
+        }
+    }
+}

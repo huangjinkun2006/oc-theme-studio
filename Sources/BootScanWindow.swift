@@ -11,6 +11,7 @@ final class BootScanRootView: NSView {
     let table: NSTableView
     let status = UI.label("", size: 10.5, color: .secondaryLabelColor)
     let rescanBtn = UI.button("重新扫描", height: 28)
+    let findBtn = UI.button("找未挂载 EFI…", height: 28)
     let allBtn = UI.button("全选 / 全不选", height: 28)
     let addBtn = UI.button("加入当前主题", height: 28, accent: true)
     let closeBtn = UI.button("关闭", height: 28)
@@ -21,7 +22,7 @@ final class BootScanRootView: NSView {
         scroll = pair.0
         table = pair.1
         super.init(frame: frameRect)
-        for v in [title, subtitle, scroll, status, rescanBtn, allBtn, addBtn,
+        for v in [title, subtitle, scroll, status, rescanBtn, findBtn, allBtn, addBtn,
                   closeBtn, line] as [NSView] {
             addSubview(v)
         }
@@ -34,18 +35,18 @@ final class BootScanRootView: NSView {
         super.layout()
         let pad: CGFloat = 16
         let w = bounds.width - pad * 2
-        title.frame = NSRect(x: pad, y: 14, width: w, height: 20)
+        title.frame = NSRect(x: pad, y: 14, width: w - 190, height: 20)
+        status.frame = NSRect(x: bounds.width - pad - 190, y: 15, width: 190, height: 20)
+        status.alignment = .right
         subtitle.frame = NSRect(x: pad, y: 36, width: w, height: 32)
         line.frame = NSRect(x: pad, y: 74, width: w, height: 1)
 
         let by = bounds.height - 44
         closeBtn.frame = NSRect(x: bounds.width - pad - 74, y: by, width: 74, height: 28)
         addBtn.frame = NSRect(x: closeBtn.frame.minX - 8 - 116, y: by, width: 116, height: 28)
-        allBtn.frame = NSRect(x: pad, y: by, width: 112, height: 28)
-        rescanBtn.frame = NSRect(x: allBtn.frame.maxX + 8, y: by, width: 92, height: 28)
-        let sx = rescanBtn.frame.maxX + 12
-        status.frame = NSRect(x: sx, y: by + 4,
-                              width: max(60, addBtn.frame.minX - 8 - sx), height: 20)
+        findBtn.frame = NSRect(x: addBtn.frame.minX - 8 - 118, y: by, width: 118, height: 28)
+        allBtn.frame = NSRect(x: pad, y: by, width: 108, height: 28)
+        rescanBtn.frame = NSRect(x: allBtn.frame.maxX + 8, y: by, width: 88, height: 28)
 
         scroll.frame = NSRect(x: pad - 2, y: 82, width: w + 4,
                               height: max(80, by - 8 - 82))
@@ -90,8 +91,7 @@ final class BootScanWindowController: NSWindowController,
         let r = root
         r.title.stringValue = "把系统里已有的启动项加入「\(theme?.name ?? "主题")」"
         r.subtitle.stringValue =
-            "扫描当前系统卷、已挂载分区与 EFI 分区中的启动加载器。"
-            + "Windows / Linux 分区若未挂载，可能识别不到——可先回主窗口右侧挂载 EFI 再扫描。"
+            "扫描系统卷与已挂载分区的启动加载器。若efi分区未挂载，点「找未挂载 EFI…」可临时挂载扫描。"
         let table = r.table
         table.dataSource = self
         table.delegate = self
@@ -108,6 +108,8 @@ final class BootScanWindowController: NSWindowController,
         table.selectionHighlightStyle = .none
         r.rescanBtn.target = self
         r.rescanBtn.action = #selector(rescan)
+        r.findBtn.target = self
+        r.findBtn.action = #selector(findHiddenEFI)
         r.allBtn.target = self
         r.allBtn.action = #selector(toggleAll)
         r.addBtn.target = self
@@ -126,6 +128,8 @@ final class BootScanWindowController: NSWindowController,
         root.rescanBtn.isEnabled = false
         root.addBtn.isEnabled = false
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            // 重新扫描时顺带刷新 U 盘（diskutil 调用，必须在后台线程）。
+            _ = BootScanner.refreshUSBDisks()
             let found = BootScanner.detect()
             DispatchQueue.main.async {
                 guard let self = self else { return }
@@ -135,6 +139,87 @@ final class BootScanWindowController: NSWindowController,
                 self.picked = Set(found.indices)
                 self.root.table.reloadData()
                 self.updateStatus()
+            }
+        }
+    }
+
+    /// 可选开关：临时挂载未挂载的 EFI 分区，找出里面尚未识别的 loader。
+    @objc private func findHiddenEFI() {
+        guard !scanning, let w = window else { return }
+        let a = NSAlert()
+        a.messageText = "扫描未挂载的 EFI 分区？"
+        a.informativeText =
+            "会临时挂载尚未挂载的 EFI 分区（每张卡一次管理员授权），"
+            + "只读查找其中的启动加载器，扫描完立即卸载，不改动任何启动文件。\n\n"
+            + "找到的启动项会追加到下面的列表，勾选后即可加入主题。"
+        a.addButton(withTitle: "开始扫描")
+        a.addButton(withTitle: "取消")
+        a.beginSheetModal(for: w) { [weak self] resp in
+            guard resp == .alertFirstButtonReturn else { return }
+            self?.runHiddenScan()
+        }
+    }
+
+    private func runHiddenScan() {
+        scanning = true
+        root.status.stringValue = "扫描未挂载 EFI…"
+        root.findBtn.isEnabled = false
+        root.rescanBtn.isEnabled = false
+        root.addBtn.isEnabled = false
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            let r = scanHiddenBootLoaders()
+            // loader 路径 → 启动项：按 UEFI 标准路径判断名字/图标家族。
+            var extras: [DetectedEntry] = []
+            var seenDetail = Set<String>()
+            for l in r.loaders {
+                let low = l.relPath.lowercased()
+                let name: String, kind: String, stem: String
+                if low.contains("microsoft/boot/bootmgfw") {
+                    name = "Windows Boot Manager"; kind = "Windows"; stem = "Windows"
+                } else if low.contains("efi/boot/bootx64") || low.contains("efi/boot/boot") {
+                    name = "Fallback (EFI/BOOT)"; kind = "EFI"; stem = "Bootloader"
+                } else {
+                    let last = (l.relPath as NSString).deletingLastPathComponent
+                        .components(separatedBy: "/").last ?? "EFI"
+                    name = last.isEmpty ? "EFI 工具" : last
+                    kind = "EFI"; stem = "Tool"
+                }
+                let detail = "未挂载 \(l.device) · \(l.relPath)"
+                guard !detail.isEmpty, !seenDetail.contains(detail) else { continue }
+                seenDetail.insert(detail)
+                extras.append(DetectedEntry(name: name, kind: kind,
+                                            iconStem: stem, detail: detail))
+            }
+            DispatchQueue.main.async {
+                guard let self = self else { return }
+                self.scanning = false
+                self.root.findBtn.isEnabled = true
+                self.root.rescanBtn.isEnabled = true
+                // 追加到列表（按 detail 去重，避免重复扫描产生重复项）。
+                let existing = Set(self.entries.map { $0.detail })
+                let new = extras.filter { !existing.contains($0.detail) }
+                self.entries.append(contentsOf: new)
+                for i in new.indices { self.picked.insert(self.entries.count - new.count + i) }
+                self.root.table.reloadData()
+                self.updateStatus()
+                let a = NSAlert()
+                if !r.ok {
+                    a.messageText = "扫描失败"
+                    a.informativeText = r.message
+                    a.alertStyle = .critical
+                } else if new.isEmpty {
+                    a.messageText = "没有发现新的启动项"
+                    a.informativeText = r.message.isEmpty
+                        ? "未挂载的 EFI 分区里没有 .efi 加载器，或都已识别。"
+                        : r.message
+                } else {
+                    a.messageText = "发现 \(new.count) 个未识别启动项"
+                    a.informativeText =
+                        "已追加到列表并默认勾选，点「加入当前主题」即可导入。\n"
+                        + new.map { "• \($0.name) — \($0.detail)" }.joined(separator: "\n")
+                }
+                a.addButton(withTitle: "好")
+                a.beginSheetModal(for: self.window!, completionHandler: nil)
             }
         }
     }

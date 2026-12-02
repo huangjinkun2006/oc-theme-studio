@@ -89,6 +89,9 @@ struct AIThemeDesign {
     var seed: UInt64 = 1
     var engine = "本地智能引擎"
     var fromLLM = false
+    /// Absolute path to a user-supplied wallpaper. When set, this image is
+    /// used as the boot background and its colours drive the icon palette.
+    var customBackgroundURL: String?
 
     /// Resolve `auto` into a concrete treatment based on the wallpaper style.
     var resolvedIconStyle: String {
@@ -185,6 +188,25 @@ struct AISettings: Codable {
     var baseURL = "https://api.deepseek.com/v1"
     var apiKey = ""
     var model = "deepseek-chat"
+    /// Models read from the endpoint's /v1/models. Cached so the settings sheet
+    /// is useful even when the local gateway is temporarily offline.
+    var availableModels: [String] = []
+
+    private enum CodingKeys: String, CodingKey {
+        case enabled, baseURL, apiKey, model, availableModels
+    }
+
+    init() {}
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        enabled = try c.decodeIfPresent(Bool.self, forKey: .enabled) ?? false
+        baseURL = try c.decodeIfPresent(String.self, forKey: .baseURL)
+            ?? "https://api.deepseek.com/v1"
+        apiKey = try c.decodeIfPresent(String.self, forKey: .apiKey) ?? ""
+        model = try c.decodeIfPresent(String.self, forKey: .model) ?? "deepseek-chat"
+        availableModels = try c.decodeIfPresent([String].self, forKey: .availableModels) ?? []
+    }
 
     static var file: URL { Paths.support.appendingPathComponent("ai.json") }
 
@@ -205,11 +227,35 @@ struct AISettings: Codable {
                                                ofItemAtPath: AISettings.file.path)
     }
 
+    var normalizedBaseURL: String {
+        baseURL.trimmingCharacters(in: .whitespacesAndNewlines)
+            .trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+    }
+
+    /// Local gateways (Magpie / Ollama) normally have no bearer token. Keeping
+    /// this loopback-only avoids accidentally sending unauthenticated requests
+    /// to a remote endpoint just because the key field is empty.
+    var isLoopbackEndpoint: Bool {
+        guard let c = URLComponents(string: normalizedBaseURL),
+              let host = c.host?.lowercased() else { return false }
+        return ["127.0.0.1", "localhost", "::1"].contains(host)
+    }
+
+    var isMagpieGateway: Bool {
+        guard isLoopbackEndpoint, let c = URLComponents(string: normalizedBaseURL) else {
+            return false
+        }
+        return c.port == 3425
+    }
+
+    var allowsAnonymousAccess: Bool { isLoopbackEndpoint }
+
     static let presets: [(name: String, url: String, model: String)] = [
         ("DeepSeek", "https://api.deepseek.com/v1", "deepseek-chat"),
         ("OpenAI", "https://api.openai.com/v1", "gpt-4o-mini"),
         ("通义千问", "https://dashscope.aliyuncs.com/compatible-mode/v1", "qwen-plus"),
         ("Moonshot", "https://api.moonshot.cn/v1", "moonshot-v1-8k"),
+        ("Magpie 网关", "http://127.0.0.1:3425/v1", "copilot/auto"),
         ("本地 Ollama", "http://localhost:11434/v1", "qwen2.5"),
     ]
 }
@@ -499,12 +545,15 @@ enum AIThemeEngine {
     /// main thread; the caller falls back to the offline design on any failure.
     static func refineWithLLM(prompt: String, settings: AISettings,
                               done: @escaping (Result<AIThemeDesign, Error>) -> Void) {
-        guard settings.enabled, !settings.apiKey.isEmpty else {
+        guard settings.enabled else {
             done(.failure(AppError.message("未启用大模型增强")))
             return
         }
-        let base = settings.baseURL.trimmingCharacters(in: .whitespacesAndNewlines)
-            .trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        guard !settings.apiKey.isEmpty || settings.allowsAnonymousAccess else {
+            done(.failure(AppError.message("未填写 API Key")))
+            return
+        }
+        let base = settings.normalizedBaseURL
         guard let url = URL(string: base + "/chat/completions") else {
             done(.failure(AppError.message("API 地址格式不正确")))
             return
@@ -521,7 +570,9 @@ enum AIThemeEngine {
         req.httpMethod = "POST"
         req.timeoutInterval = 30
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        req.setValue("Bearer " + settings.apiKey, forHTTPHeaderField: "Authorization")
+        if !settings.apiKey.isEmpty {
+            req.setValue("Bearer " + settings.apiKey, forHTTPHeaderField: "Authorization")
+        }
         req.httpBody = try? JSONSerialization.data(withJSONObject: body)
 
         URLSession.shared.dataTask(with: req) { data, resp, err in
@@ -549,6 +600,129 @@ enum AIThemeEngine {
             finish(.success(d))
         }.resume()
     }
+
+    /// Read OpenAI-compatible /v1/models. Used by Magpie (local gateway) and
+    /// by any other provider whose key is already configured. The callback is
+    /// intentionally NOT dispatched to the main queue, so offline tests can
+    /// wait on it with a semaphore; UI callers dispatch to main themselves.
+    static func fetchModels(settings: AISettings,
+                            completion: @escaping (Result<[String], Error>) -> Void) {
+        guard let url = URL(string: settings.normalizedBaseURL + "/models") else {
+            completion(.failure(AppError.message("API 地址格式不正确")))
+            return
+        }
+        var req = URLRequest(url: url)
+        req.httpMethod = "GET"
+        req.timeoutInterval = 15
+        if !settings.apiKey.isEmpty {
+            req.setValue("Bearer " + settings.apiKey, forHTTPHeaderField: "Authorization")
+        }
+        URLSession.shared.dataTask(with: req) { data, resp, err in
+            if let err = err {
+                completion(.failure(err))
+                return
+            }
+            guard let http = resp as? HTTPURLResponse else {
+                completion(.failure(AppError.message("读取模型失败：无 HTTP 响应")))
+                return
+            }
+            guard (200..<300).contains(http.statusCode) else {
+                let snippet = data.flatMap { String(data: $0, encoding: .utf8) } ?? ""
+                let detail = snippet.isEmpty ? "" : "：\(String(snippet.prefix(160)))"
+                completion(.failure(AppError.message("读取模型失败（HTTP \(http.statusCode)）\(detail)")))
+                return
+            }
+            guard let data = data,
+                  let root = try? JSONSerialization.jsonObject(with: data),
+                  let obj = root as? [String: Any],
+                  let list = obj["data"] as? [[String: Any]] else {
+                completion(.failure(AppError.message("模型列表格式无法解析")))
+                return
+            }
+            let ids = list.compactMap { $0["id"] as? String }
+                .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+                .filter { !$0.isEmpty }
+            var seen = Set<String>()
+            let unique = ids.filter { seen.insert($0).inserted }
+            guard !unique.isEmpty else {
+                completion(.failure(AppError.message("模型列表为空")))
+                return
+            }
+            completion(.success(unique))
+        }.resume()
+    }
+
+    /// Minimal live probe used by the settings sheet's "测试模型" button.
+    /// Unlike refineWithLLM this does not need the LLM enhancement switch to be
+    /// on: it only checks that the current endpoint/model actually answers.
+    /// The callback is not forced onto the main queue (same reason as fetchModels).
+    static func testModel(settings: AISettings,
+                          completion: @escaping (Result<String, Error>) -> Void) {
+        let model = settings.model.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !model.isEmpty else {
+            completion(.failure(AppError.message("未填写模型名")))
+            return
+        }
+        guard !settings.apiKey.isEmpty || settings.allowsAnonymousAccess else {
+            completion(.failure(AppError.message("未填写 API Key")))
+            return
+        }
+        guard let url = URL(string: settings.normalizedBaseURL + "/chat/completions") else {
+            completion(.failure(AppError.message("API 地址格式不正确")))
+            return
+        }
+        let body: [String: Any] = [
+            "model": model,
+            "messages": [["role": "user", "content": "只回复 OK"]] as [[String: String]],
+            "temperature": 0.2,
+            "max_tokens": 64,
+            "stream": false,
+        ]
+        var req = URLRequest(url: url)
+        req.httpMethod = "POST"
+        req.timeoutInterval = 25
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        if !settings.apiKey.isEmpty {
+            req.setValue("Bearer " + settings.apiKey, forHTTPHeaderField: "Authorization")
+        }
+        req.httpBody = try? JSONSerialization.data(withJSONObject: body)
+
+        URLSession.shared.dataTask(with: req) { data, resp, err in
+            if let err = err {
+                completion(.failure(err))
+                return
+            }
+            guard let http = resp as? HTTPURLResponse else {
+                completion(.failure(AppError.message("测试模型失败：无 HTTP 响应")))
+                return
+            }
+            guard (200..<300).contains(http.statusCode) else {
+                let snippet = data.flatMap { String(data: $0, encoding: .utf8) } ?? ""
+                let detail = snippet.isEmpty ? "" : "：\(String(snippet.prefix(160)))"
+                completion(.failure(AppError.message("测试模型失败（HTTP \(http.statusCode)）\(detail)")))
+                return
+            }
+            guard let data = data,
+                  let root = try? JSONSerialization.jsonObject(with: data),
+                  let obj = root as? [String: Any],
+                  let choices = obj["choices"] as? [[String: Any]],
+                  let message = choices.first?["message"] as? [String: Any] else {
+                completion(.failure(AppError.message("模型返回无法解析")))
+                return
+            }
+            // Reasoning models may leave `content` empty and put the visible
+            // text in `reasoning_content`; either one proves the model answered.
+            let raw = (message["content"] as? String)
+                ?? (message["reasoning_content"] as? String)
+                ?? ""
+            let text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !text.isEmpty else {
+                completion(.failure(AppError.message("模型返回内容为空")))
+                return
+            }
+            completion(.success(String(text.prefix(120))))
+        }.resume()
+    }
 }
 
 // MARK: - Core Graphics rendering
@@ -570,6 +744,40 @@ enum AIThemeRenderer {
     }
 
     static func wallpaper(_ d: AIThemeDesign) -> Data? {
+        if let path = d.customBackgroundURL, !path.isEmpty,
+           let img = NSImage(contentsOfFile: path) {
+            return uploadedWallpaper(d, img)
+        }
+        return generatedWallpaper(d)
+    }
+
+    /// Render a user-supplied wallpaper into a 16:9 image with the same vignette
+    /// the generated backgrounds use, so white boot labels stay readable.
+    private static func uploadedWallpaper(_ d: AIThemeDesign, _ img: NSImage) -> Data? {
+        guard let cg = img.cgImage(forProposedRect: nil, context: nil, hints: nil) else {
+            return nil
+        }
+        return png(wallpaperSize) { ctx, sz in
+            let W = sz.width, H = sz.height
+            let sw = max(1, img.size.width), sh = max(1, img.size.height)
+            let scale = max(W / sw, H / sh)   // cover: fill without letterboxing
+            let dw = sw * scale, dh = sh * scale
+            let rect = CGRect(x: (W - dw) / 2, y: (H - dh) / 2, width: dw, height: dh)
+            ctx.draw(cg, in: rect)
+            // Same vignette as generated wallpapers.
+            let cs = CGColorSpaceCreateDeviceRGB()
+            let clear = NSColor(calibratedRed: 0, green: 0, blue: 0, alpha: 0).cgColor
+            let dark = NSColor(calibratedRed: 0.01, green: 0.02, blue: 0.04,
+                               alpha: 0.42 + CGFloat(d.brightness) * 0.3).cgColor
+            let vig = CGGradient(colorsSpace: cs, colors: [clear, dark] as CFArray,
+                                 locations: [0.48, 1])!
+            ctx.drawRadialGradient(vig, startCenter: CGPoint(x: W / 2, y: H / 2),
+                                   startRadius: 0, endCenter: CGPoint(x: W / 2, y: H / 2),
+                                   endRadius: W * 0.78, options: [])
+        }
+    }
+
+    private static func generatedWallpaper(_ d: AIThemeDesign) -> Data? {
         png(wallpaperSize) { ctx, sz in
             let W = sz.width, H = sz.height
             let shift = CGFloat(d.brightness)
@@ -990,9 +1198,53 @@ enum AIThemeRenderer {
     }
 
     static func iconSource(_ file: String) -> URL? {
-        guard let dir = ThemePreset.iconsDir else { return nil }
-        let u = dir.appendingPathComponent(file)
-        return FileManager.default.fileExists(atPath: u.path) ? u : nil
+        let fm = FileManager.default
+        // 1) Bundled curated icon pool (primary source for AI restyling).
+        if let dir = ThemePreset.iconsDir {
+            let u = dir.appendingPathComponent(file)
+            if fm.fileExists(atPath: u.path) { return u }
+        }
+        // 2) Stock OpenCanopy theme in the bundled QEMU EFI base. This is the
+        // complete set (SetDefault / Ext* / Enter / Lock …) a full theme needs
+        // and is legal project-owned artwork, so AI can restyle every slot.
+        if let base = stockThemeDir {
+            let u = base.appendingPathComponent(file)
+            if fm.fileExists(atPath: u.path) { return u }
+        }
+        return nil
+    }
+
+    /// Directory of the bundled stock OpenCanopy theme — the source of truth
+    /// for "a complete theme" (icons + labels + font). Used to make sure AI
+    /// output never omits a component a real theme ships with.
+    static var stockThemeDir: URL? {
+        let fm = FileManager.default
+        var candidates: [URL] = []
+        if let res = Bundle.main.resourceURL {
+            candidates.append(res.appendingPathComponent("QEMU/efi-base/EFI/OC/Resources",
+                                                         isDirectory: true))
+        }
+        candidates.append(URL(fileURLWithPath: FileManager.default.homeDirectoryForCurrentUser.path)
+            .appendingPathComponent("WorkBuddy AI/opencore主题/qemu-fa506iv/efi-base/EFI/OC/Resources",
+                                    isDirectory: true))
+        for r in candidates {
+            let img = r.appendingPathComponent("Image/Custom/OCThemeStudio", isDirectory: true)
+            if fm.fileExists(atPath: img.appendingPathComponent("Background.icns").path) { return img }
+        }
+        return nil
+    }
+
+    static var stockLabelsDir: URL? {
+        let fm = FileManager.default
+        var candidates: [URL] = []
+        if let res = Bundle.main.resourceURL {
+            candidates.append(res.appendingPathComponent("QEMU/efi-base/EFI/OC/Resources/Label",
+                                                         isDirectory: true))
+        }
+        candidates.append(URL(fileURLWithPath: FileManager.default.homeDirectoryForCurrentUser.path)
+            .appendingPathComponent("WorkBuddy AI/opencore主题/qemu-fa506iv/efi-base/EFI/OC/Resources/Label",
+                                    isDirectory: true))
+        return candidates.first { fm.fileExists(atPath: $0.appendingPathComponent("Apple.lbl").path) }
     }
 
     /// Recolour one bundled ICNS into a themed PNG, preserving its artwork.
@@ -1226,6 +1478,16 @@ enum AIThemeRenderer {
         return icns(png256: big, png128: iconArtworkPNG(src, d, side: 128))
     }
 
+    /// Restyle an icon at an exact 1x size (ic07/ic13), so fixed UI controls
+    /// match ResourceValidator.geometry and survive apply-to-EFI.
+    static func styledIcon(_ src: URL, _ d: AIThemeDesign,
+                           size1x: (Int, Int)) -> Data? {
+        guard let artwork = iconArtworkPNG(src, d, side: max(size1x.0, size1x.1, 128)) else {
+            return nil
+        }
+        return try? ICNSConverter.icns(fromPNG: artwork, size1x: size1x, fit: .contain)
+    }
+
     /// The image shown in the generator preview for one icon slot.
     static func iconImage(_ file: String, _ d: AIThemeDesign) -> NSImage? {
         guard let src = iconSource(file) else { return nil }
@@ -1289,31 +1551,62 @@ enum AIThemeRenderer {
         return out
     }
 
+    /// UI-chrome icons every complete theme ships. Matched against
+    /// FairyPlus / stock OpenCanopy theme so AI output never omits a slot the
+    /// boot picker actually looks up. Sizes mirror ResourceValidator.iconSpecs.
+    private static let uiIcons: [(String, String)] = [
+        ("Background.icns", "背景"), ("Selected.icns", "选中框"),
+        ("Cursor.icns", "光标"), ("Dot.icns", "密码圆点"),
+        ("BtnFocus.icns", "按钮焦点"), ("Selector.icns", "选择器"),
+        ("SetDefault.icns", "设为默认"), ("Left.icns", "向左"),
+        ("Right.icns", "向右"), ("Password.icns", "密码框"),
+        ("Enter.icns", "回车"), ("Lock.icns", "锁定"),
+    ]
+
+    /// The full icon manifest, aligned to a real complete theme (FairyPlus
+    /// SwitchTheme): all boot-entry icons incl. Ext* variants plus every UI
+    /// control. `iconSet` only adds extra distro flavours — it never drops a
+    /// component, because a missing mandatory icon can abort the picker.
     static func iconFiles(_ d: AIThemeDesign) -> [(file: String, label: String)] {
+        var out = uiIcons
+        let core: [(String, String)] = [
+            ("Apple.icns", "macOS"), ("AppleRecv.icns", "Recovery"),
+            ("AppleTM.icns", "Time Machine"), ("Windows.icns", "Windows"),
+            ("Linux.icns", "Linux"), ("HardDrive.icns", "Hard Drive"),
+            ("Tool.icns", "Tools"), ("Shell.icns", "UEFI Shell"),
+            ("Restart.icns", "Restart"), ("ShutDown.icns", "Shut Down"),
+            ("ResetNVRAM.icns", "Reset NVRAM"),
+            ("ExtAppleRecv.icns", "Recovery (Ext)"),
+            ("ExtHardDrive.icns", "Hard Drive (Ext)"),
+        ]
+        out += core
         switch d.iconSet {
-        case "minimal":
-            return [("Apple.icns", "macOS"), ("Windows.icns", "Windows"),
-                    ("Linux.icns", "Linux"), ("Tool.icns", "Tools")]
-        case "linux":
-            return [("Apple.icns", "macOS"), ("Windows.icns", "Windows"),
-                    ("Ubuntu.icns", "Ubuntu"), ("Fedora.icns", "Fedora"),
+        case "linux", "full":
+            out += [("Ubuntu.icns", "Ubuntu"), ("Fedora.icns", "Fedora"),
                     ("Debian.icns", "Debian"), ("Arch.icns", "Arch"),
-                    ("Manjaro.icns", "Manjaro"), ("Mint.icns", "Linux Mint"),
-                    ("openSUSE.icns", "openSUSE"), ("Tool.icns", "Tools")]
-        case "full":
-            return [("Apple.icns", "macOS"), ("AppleRecv.icns", "Recovery"),
-                    ("AppleTM.icns", "Time Machine"), ("Windows.icns", "Windows"),
-                    ("Linux.icns", "Linux"), ("Ubuntu.icns", "Ubuntu"),
-                    ("Debian.icns", "Debian"), ("Arch.icns", "Arch"),
-                    ("Fedora.icns", "Fedora"), ("HardDrive.icns", "Hard Drive"),
-                    ("Tool.icns", "Tools"), ("Shell.icns", "UEFI Shell"),
-                    ("Restart.icns", "Restart"), ("ShutDown.icns", "Shut Down"),
-                    ("ResetNVRAM.icns", "Reset NVRAM")]
-        default:
-            return [("Apple.icns", "macOS"), ("Windows.icns", "Windows"),
-                    ("Linux.icns", "Linux"), ("AppleRecv.icns", "Recovery"),
-                    ("HardDrive.icns", "Hard Drive"), ("Tool.icns", "Tools"),
-                    ("Restart.icns", "Restart"), ("ShutDown.icns", "Shut Down")]
+                    ("Mint.icns", "Linux Mint"), ("openSUSE.icns", "openSUSE")]
+        default: break
+        }
+        return out
+    }
+
+    /// 1x pixel size for a generated icon, following OpenCanopy's rules.
+    /// UI controls must match exactly (or stay within allowLess); boot icons
+    /// and Ext* variants use the standard 128 budget.
+    static func iconSize1x(for file: String) -> (Int, Int) {
+        let stem = (file as NSString).deletingPathExtension
+        switch stem {
+        case "Cursor": return (144, 144)
+        case "Selected": return (144, 144)
+        case "BtnFocus": return (144, 144)
+        case "Selector", "SetDefault": return (144, 40)
+        case "Left", "Right": return (40, 40)
+        case "Password": return (288, 30)
+        case "Enter": return (75, 30)
+        case "Lock": return (144, 144)
+        case "Dot": return (10, 10)
+        case "Background": return (1600, 900)
+        default: return (128, 128)
         }
     }
 
@@ -1331,16 +1624,31 @@ enum AIThemeBuilder {
         let dir = theme.dir
         let fm = FileManager.default
 
-        let outputs: [(String, Data?)] = [
-            ("Background.png", AIThemeRenderer.wallpaper(d)),
-            ("Selected.png", AIThemeRenderer.selectionBox(d)),
-            ("Cursor.png", AIThemeRenderer.cursor(d)),
-            ("Dot.png", AIThemeRenderer.dot(d)),
-            ("BtnFocus.png", AIThemeRenderer.focusBox(d)),
+        // OpenCanopy reads every picker asset as .icns (ic07/ic13), never PNG.
+        // Writing Background.png etc. used to leave the stock Background.icns in
+        // the target EFI untouched, so the AI wallpaper never actually showed.
+        // Render each UI element into memory, then wrap it at the exact size
+        // ResourceValidator expects so apply-to-EFI keeps it instead of
+        // rejecting/downsampling it. Old PNG leftovers are removed.
+        struct UIOutput { let stem: String; let png: Data?; let size: (Int, Int); let fit: ICNSFit }
+        let outputs: [UIOutput] = [
+            UIOutput(stem: "Background", png: AIThemeRenderer.wallpaper(d),
+                     size: (1600, 900), fit: .contain),
+            UIOutput(stem: "Selected", png: AIThemeRenderer.selectionBox(d),
+                     size: (144, 144), fit: .contain),
+            UIOutput(stem: "Cursor", png: AIThemeRenderer.cursor(d),
+                     size: (24, 24), fit: .contain),
+            UIOutput(stem: "Dot", png: AIThemeRenderer.dot(d),
+                     size: (7, 7), fit: .contain),
+            UIOutput(stem: "BtnFocus", png: AIThemeRenderer.focusBox(d),
+                     size: (50, 50), fit: .cover),
         ]
-        for (name, data) in outputs {
-            guard let data = data else { throw AppError.message("渲染 \(name) 失败") }
-            try data.write(to: dir.appendingPathComponent(name), options: .atomic)
+        for out in outputs {
+            guard let png = out.png else { throw AppError.message("渲染 \(out.stem) 失败") }
+            let icns = try ICNSConverter.icns(fromPNG: png, size1x: out.size, fit: out.fit)
+            try icns.write(to: dir.appendingPathComponent(out.stem + ".icns"), options: .atomic)
+            let stale = dir.appendingPathComponent(out.stem + ".png")
+            if fm.fileExists(atPath: stale.path) { try? fm.removeItem(at: stale) }
         }
 
         var labels: [String: String] = [:]
@@ -1351,15 +1659,44 @@ enum AIThemeBuilder {
             // original artwork or a palette-restyled version of that artwork.
             let dst = dir.appendingPathComponent(stem + ".icns")
             if fm.fileExists(atPath: dst.path) { try? fm.removeItem(at: dst) }
-            if d.restyleIcons, let data = AIThemeRenderer.styledIcon(src, d) {
+            let size = AIThemeRenderer.iconSize1x(for: item.file)
+            if d.restyleIcons,
+               let data = AIThemeRenderer.styledIcon(src, d, size1x: size) {
                 try data.write(to: dst, options: .atomic)
             } else {
-                try fm.copyItem(at: src, to: dst)
+                // 未染色时源图标也要规整到 OpenCanopy 要求的尺寸，否则
+                // UI 控件会被校验拒绝。启动项图标本就 128，直接复制。
+                if let data = try? ICNSConverter.icns(
+                    fromPNG: (try? Data(contentsOf: src)) ?? Data(),
+                    size1x: size, fit: .contain), !data.isEmpty {
+                    try data.write(to: dst, options: .atomic)
+                } else {
+                    try fm.copyItem(at: src, to: dst)
+                }
             }
             // An older build may have left a flat PNG with the same stem.
             let stalePNG = dir.appendingPathComponent(stem + ".png")
             if fm.fileExists(atPath: stalePNG.path) { try? fm.removeItem(at: stalePNG) }
             labels[stem] = item.label
+        }
+
+        // A complete theme ships a label (lbl/l2x) for each boot-entry type.
+        // The base skeleton covers most; copy the stock set for any still
+        // missing (notably SIPEnabled/SIPDisabled) so AI output never lacks a
+        // component a real theme has.
+        if let labelsDir = AIThemeRenderer.stockLabelsDir {
+            let needed = ["Apple", "AppleRecv", "AppleTM", "EFIBoot", "Other",
+                          "ResetNVRAM", "Shell", "SIPDisabled", "SIPEnabled",
+                          "Tool", "Windows"]
+            for ext in ["lbl", "l2x"] {
+                for stem in needed {
+                    let src = labelsDir.appendingPathComponent("\(stem).\(ext)")
+                    let dst = dir.appendingPathComponent("\(stem).\(ext)")
+                    if !fm.fileExists(atPath: dst.path), fm.fileExists(atPath: src.path) {
+                        try? fm.copyItem(at: src, to: dst)
+                    }
+                }
+            }
         }
 
         // Record the design before rebuilding so the label overrides survive.

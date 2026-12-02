@@ -386,9 +386,14 @@ enum AssetLibraryStore {
         try fm.createDirectory(at: dir, withIntermediateDirectories: true)
         let srcExt = item.url.pathExtension.lowercased()
         let want = preferredExt.lowercased().isEmpty ? "png" : preferredExt.lowercased()
-        let ext = (srcExt == want || (srcExt.isEmpty && want == "png")) ? want : "png"
-        let dst = dir.appendingPathComponent("\(destStem).\(ext)")
-        if ext == "png" && srcExt != "png" {
+        let dst = dir.appendingPathComponent("\(destStem).\(want)")
+        if want == "icns" && srcExt != "icns" {
+            // Replacing a boot-picker icon: the source is a PNG/JPG but the
+            // target must stay `X.icns`. Convert to a real 128/256 ICNS so the
+            // original icns can be overwritten in place — writing a .png here
+            // would delete the icns and make OpenCanopy fall back to defaults.
+            try ICNSConverter.convert(source: item.url, to: dst, spec: .icon, fit: .contain)
+        } else if want == "png" && srcExt != "png" {
             try pngData(item.url).write(to: dst)
         } else {
             try fm.copyItem(at: item.url, to: dst)
@@ -663,18 +668,35 @@ final class AssetLibraryRootView: NSView {
 
 final class AssetLibraryWindowController: NSWindowController,
         NSCollectionViewDataSource, NSCollectionViewDelegate,
-        NSTextFieldDelegate, NSWindowDelegate {
+        NSTextFieldDelegate, NSWindowDelegate, EmbeddablePanel {
 
     private var mode: AssetLibraryMode = .browse
     var onChoose: ((AssetItem, AssetRole) -> Void)?
     var onClose: (() -> Void)?
+
+    // MARK: EmbeddablePanel
+    var onDismissRequest: (() -> Void)?
+    var embeddedMode = false
 
     private var allItems: [AssetItem] = []
     private var filtered: [AssetItem] = []
     private var selected: AssetItem?
     private var searchText = ""
 
-    private var root: AssetLibraryRootView { window!.contentView as! AssetLibraryRootView }
+    /// 首次访问时缓存，内嵌后内容视图已从窗口摘走也不会崩。
+    private var cachedRoot: AssetLibraryRootView?
+    private var root: AssetLibraryRootView {
+        if let r = cachedRoot { return r }
+        let r = window!.contentView as! AssetLibraryRootView
+        cachedRoot = r
+        return r
+    }
+
+    func detachContentView() -> NSView? {
+        let r = root
+        if window?.contentView === r { window?.contentView = NSView(frame: .zero) }
+        return r
+    }
 
     convenience init(mode: AssetLibraryMode = .browse) {
         let window = NSWindow(
@@ -919,7 +941,7 @@ final class AssetLibraryWindowController: NSWindowController,
         window?.close()
     }
 
-    @objc private func closeWindow() { window?.close() }
+    @objc private func closeWindow() { requestDismiss() }
 
     func windowWillClose(_ notification: Notification) { onClose?() }
 

@@ -79,7 +79,7 @@ private func entryRank(_ name: String) -> Int {
     return entryOrder.count + 10
 }
 
-private func displayLabel(_ name: String) -> String {
+func displayLabel(_ name: String) -> String {
     let n = norm(name)
     if let exact = exactLabels[n] { return exact }
     // "Flavours" icon packs: Apple10_15 / Apple13_Dark / Apple12_Light ...
@@ -315,6 +315,88 @@ struct IconItem {
     let label: String
 }
 
+// MARK: - Boot entries (启动项)
+//
+// `icons` 是主题里的全部图标素材；Boot Picker 预览只按「启动项」显示——每个
+// 启动目标一条（Windows 各版本合为一项、Linux 发行版合为一项、外观变体合为
+// 一项），名字与 Logo 都可改。用户编辑过的列表存在 manifest 的 `bootEntries`
+// 里（[{stem, name}]）；没有该键时按家族去重从 icons 推导默认列表。
+
+struct BootEntry: Equatable {
+    var stem: String = ""     // 图标文件名（不含扩展名），即该启动项的 Logo
+    var name: String = ""     // 显示名；留空则用图标自身的 label
+}
+
+/// 外观变体后缀：Windows11_Rounded / Restart_alt 之类与基础项是同一个启动项。
+private let bootCosmeticSuffixes: Set<String> = [
+    "rounded", "alt", "dark", "light", "blue", "green", "red", "orange", "purple",
+    "gray", "grey", "white", "black", "yellow", "cyan", "pink", "brown", "silver",
+    "gold", "old", "new", "v2", "small", "big", "large", "flat", "modern", "classic",
+]
+
+/// Linux 发行版图标——通常是同一个 Linux 启动项的不同 Logo 选择。
+private let bootLinuxFamilies: Set<String> = [
+    "linux", "ubuntu", "ubuntumate", "debian", "arch", "archlinux", "fedora",
+    "manjaro", "mint", "linuxmint", "opensuse", "suse", "gentoo", "kali",
+    "deepin", "zorin", "pop", "popos", "endeavouros", "garuda", "centos",
+    "rocky", "alma", "almalinux", "alpine", "nixos", "void", "tux",
+    "elementary", "raspbian", "raspberrypi", "kubuntu", "xubuntu",
+]
+
+/// 一个图标归属的启动项家族。Apple / AppleRecv / AppleTM 是不同启动目标，
+/// 保持独立；Ext*（移动硬盘变体）与 _Rounded / _alt 之类的外观后缀合并。
+func bootEntryFamily(_ stem: String) -> String {
+    var s = stem.lowercased().replacingOccurrences(of: " ", with: "")
+    if s.hasPrefix("ext") && s.count > 3 { s = String(s.dropFirst(3)) }
+    var tokens = s.split(whereSeparator: { $0 == "_" || $0 == "-" }).map(String.init)
+    while tokens.count > 1, bootCosmeticSuffixes.contains(tokens[tokens.count - 1]) {
+        tokens.removeLast()
+    }
+    s = tokens.joined()
+    if s.hasPrefix("windows") { return "windows" }
+    if s.hasPrefix("macos") || s.hasPrefix("osx") { return "macos" }
+    if bootLinuxFamilies.contains(s) || s.hasPrefix("linux") { return "linux" }
+    return s
+}
+
+/// 默认启动项列表：只显示**真实启动项**（与「识别启动项」同一来源，
+/// BootScanner 扫描当前系统卷 / 挂载分区 / EFI 分区）对应的图标——不按
+/// 图标家族凑数。主题里没有对应 Logo 的启动项不显示（“只显示启动项有的
+/// 图标”）；一个都对不上时才退回按家族去重，避免预览全空。
+func defaultBootEntries(from icons: [IconItem]) -> [BootEntry] {
+    var byStem: [String: IconItem] = [:]
+    for i in icons { byStem[i.name.lowercased()] = i }
+    var out: [BootEntry] = []
+    for e in BootScanner.detectCached() {
+        let stem = e.iconStem
+        guard !stem.isEmpty, byStem[stem.lowercased()] != nil else { continue }
+        out.append(BootEntry(stem: stem, name: e.name))
+    }
+    if out.isEmpty {
+        // 兜底：主题 Logo 命名与真实启动项完全对不上时按家族去重
+        var seen = Set<String>()
+        for icon in icons {
+            let fam = bootEntryFamily(icon.name)
+            if seen.insert(fam).inserted {
+                out.append(BootEntry(stem: icon.name, name: ""))
+            }
+        }
+    }
+    return out
+}
+
+/// manifest 里的原始启动项列表；没有 `bootEntries` 键时把默认列表实体化，
+/// 供增删改使用。
+func rawBootEntries(_ mf: [String: Any]) -> [[String: Any]] {
+    if let l = mf["bootEntries"] as? [[String: Any]] { return l }
+    let icons = (mf["icons"] as? [[String: Any]] ?? []).map {
+        IconItem(path: $0["path"] as? String ?? "",
+                 name: $0["name"] as? String ?? "",
+                 label: $0["label"] as? String ?? "")
+    }
+    return defaultBootEntries(from: icons).map { ["stem": $0.stem, "name": $0.name] }
+}
+
 final class Theme {
     let id: String
     let dir: URL
@@ -342,6 +424,7 @@ final class Theme {
         return (a.first ?? 0, a.count > 1 ? a[1] : 0)
     }
     var sizeText: String { (raw["stats"] as? [String: Any])?["sizeText"] as? String ?? "" }
+    var sizeBytes: Int { (raw["stats"] as? [String: Any])?["size"] as? Int ?? 0 }
     var fileCount: Int { (raw["stats"] as? [String: Any])?["files"] as? Int ?? 0 }
     var fontCount: Int { (raw["fonts"] as? [Any])?.count ?? 0 }
     var labelCount: Int { (raw["labels"] as? [Any])?.count ?? 0 }
@@ -352,6 +435,24 @@ final class Theme {
             IconItem(path: $0["path"] as? String ?? "",
                      name: $0["name"] as? String ?? "",
                      label: $0["label"] as? String ?? "")
+        }
+    }
+
+    /// 预览用的启动项列表（名字 + Logo），元素形状与 `icons` 相同，方便各
+    /// 预览面直接替换使用。Logo 指向已删除的文件时 path 为空，画占位圆。
+    var bootEntries: [IconItem] {
+        let icons = self.icons
+        var byStem: [String: IconItem] = [:]
+        for i in icons { byStem[i.name.lowercased()] = i }
+        return rawBootEntries(raw).map { e in
+            let stem = e["stem"] as? String ?? ""
+            let name = e["name"] as? String ?? ""
+            let icon = byStem[stem.lowercased()]
+            return IconItem(path: icon?.path ?? "",
+                            name: stem,
+                            label: name.isEmpty
+                                ? (icon?.label ?? displayLabel(stem))
+                                : name)
         }
     }
 
@@ -388,7 +489,7 @@ final class Theme {
         var wanted: [String] = []
         if let b = background { wanted.append(b) }
         if let s = selected { wanted.append(s) }
-        wanted.append(contentsOf: icons.prefix(12).map(\.path))
+        wanted.append(contentsOf: bootEntries.prefix(12).map(\.path))
         for rel in wanted where !rel.isEmpty {
             _ = image(rel)
         }
@@ -701,14 +802,72 @@ final class ThemeLibrary {
         return result
     }
 
+    /// 移除一套主题。优先移到废纸篓（可恢复）；废纸篓不可用时才直接删除。
     func remove(_ theme: Theme) throws {
-        try fm.removeItem(at: theme.dir)
+        try discard(theme.dir)
+        forget(theme.id)
         reload()
     }
 
-    /// Read-only copy of the theme currently installed on a mounted EFI.
+    /// 批量移除。逐个尝试，失败的名字回传给调用方，最后只 reload 一次。
     @discardableResult
-    func importCurrentTheme(mount: String, device: String, name: String?) throws -> Theme {
+    func remove(_ list: [Theme]) -> (removed: Int, failed: [String]) {
+        var removed = 0
+        var failed: [String] = []
+        for t in list {
+            do {
+                try discard(t.dir)
+                forget(t.id)
+                removed += 1
+            } catch {
+                failed.append(t.name)
+            }
+        }
+        reload()
+        return (removed, failed)
+    }
+
+    /// 删除目录：先尝试废纸篓，失败再直接删。主题库是应用自管副本，
+    /// 但批量操作仍应给用户留一条"从废纸篓捞回来"的后路。
+    private func discard(_ dir: URL) throws {
+        do {
+            try fm.trashItem(at: dir, resultingItemURL: nil)
+        } catch {
+            try fm.removeItem(at: dir)
+        }
+    }
+
+    /// Find an already-imported copy of the current theme for the same EFI
+    /// device. Preference order: a copy the user has edited (visual layout or
+    /// renamed labels) first, then the most recently imported one. This keeps
+    /// repeated "载入当前主题" clicks from piling up empty copies and, most
+    /// importantly, never hides the copy the user was just editing.
+    private func existingEFICopy(for device: String) -> Theme? {
+        var best: (theme: Theme, score: Int, date: Date)? = nil
+        for t in themes where t.fromEfi {
+            let fe = t.raw["fromEfi"] as? [String: Any] ?? [:]
+            guard (fe["device"] as? String) == device else { continue }
+            let overrides = (t.raw["labelOverrides"] as? [String: String] ?? [:])
+            let entries = t.raw["bootEntries"] as? [[String: Any]] ?? []
+            let edited = (t.raw["layout"] != nil ? 2 : 0)
+                + (overrides.isEmpty ? 0 : 4)
+                + (entries.isEmpty ? 0 : 1)
+            let mf = t.dir.appendingPathComponent("manifest.json")
+            let date = (try? mf.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate
+                ?? .distantPast
+            if best == nil || edited > best!.score || (edited == best!.score && date > best!.date) {
+                best = (t, edited, date)
+            }
+        }
+        return best?.theme
+    }
+
+    /// Read-only copy of the theme currently installed on a mounted EFI.
+    /// Repeated loads for the same device reuse one copy instead of creating a
+    /// new snapshot each time, so edits made in that copy are never buried.
+    @discardableResult
+    func importCurrentTheme(mount: String, device: String, name: String?,
+                            reuseExisting: Bool = true) throws -> Theme {
         let base = URL(fileURLWithPath: mount).appendingPathComponent("EFI/OC/Resources", isDirectory: true)
         guard isDir(base) else { throw AppError.message("该 EFI 分区没有 EFI/OC/Resources 目录") }
         let subdirs = ["Image", "Font", "Label", "Audio", "Sound"]
@@ -720,6 +879,15 @@ final class ThemeLibrary {
         let images = sources.filter { imageExt.contains(ext($0)) }
         guard !images.isEmpty else { throw AppError.message("该 EFI 上没有可预览的主题图片") }
         let dev = device.isEmpty ? "EFI" : device
+
+        // Reuse an existing copy for this device so the user's in-progress
+        // edits (layout / label names / boot entries) stay visible. Only skip
+        // this when the caller explicitly asks for a fresh snapshot.
+        if reuseExisting, let existing = existingEFICopy(for: dev) {
+            reload()
+            return existing
+        }
+
         let finalName = name ?? "当前 OC 主题 · \(dev)"
         let dest = Paths.themes.appendingPathComponent(slugId(finalName), isDirectory: true)
         try fm.createDirectory(at: dest, withIntermediateDirectories: true)
@@ -767,7 +935,8 @@ func rebuildThemeManifest(_ dir: URL) throws {
     let name = old["name"] as? String ?? dir.lastPathComponent
     let source = old["source"] as? String ?? "主题编辑器"
     var mf = buildManifest(dir, name: name, source: source)
-    for key in ["demo", "real", "fromEfi", "origin", "pickerVariant", "created", "layout"] {
+    for key in ["demo", "real", "fromEfi", "origin", "pickerVariant", "created",
+                "layout", "bootEntries"] {
         if let v = old[key] { mf[key] = v }
     }
     let overrides = old["labelOverrides"] as? [String: String] ?? [:]
@@ -810,6 +979,77 @@ func setThemeIconLabel(_ dir: URL, stem: String, label: String) throws {
         icons[i]["label"] = clean.isEmpty ? displayLabel(stem) : clean
     }
     mf["icons"] = icons
+    try jsonWrite(mf, to: manifestURL(dir))
+}
+
+// MARK: - Boot entry editing (启动项名字 / Logo)
+
+/// 改启动项显示名。名字写入 `bootEntries`，同时同步 labelOverrides，让
+/// 图标列表 / 布局标签等其他界面显示一致。
+func setThemeBootEntryName(_ dir: URL, index: Int, name: String) throws {
+    guard var mf = jsonRead(manifestURL(dir)) else {
+        throw AppError.message("主题缺少 manifest.json")
+    }
+    var list = rawBootEntries(mf)
+    guard index >= 0 && index < list.count else { return }
+    let clean = name.trimmingCharacters(in: .whitespacesAndNewlines)
+    list[index]["name"] = clean
+    mf["bootEntries"] = list
+    let stem = list[index]["stem"] as? String ?? ""
+    if !stem.isEmpty {
+        var overrides = mf["labelOverrides"] as? [String: String] ?? [:]
+        if clean.isEmpty { overrides.removeValue(forKey: stem) }
+        else { overrides[stem] = clean }
+        mf["labelOverrides"] = overrides
+        var icons = mf["icons"] as? [[String: Any]] ?? []
+        for i in icons.indices where (icons[i]["name"] as? String ?? "") == stem {
+            icons[i]["label"] = clean.isEmpty ? displayLabel(stem) : clean
+        }
+        mf["icons"] = icons
+    }
+    try jsonWrite(mf, to: manifestURL(dir))
+}
+
+/// 换启动项 Logo——`stem` 必须是当前主题里的一个图标名。
+func setThemeBootEntryLogo(_ dir: URL, index: Int, stem: String) throws {
+    guard var mf = jsonRead(manifestURL(dir)) else {
+        throw AppError.message("主题缺少 manifest.json")
+    }
+    var list = rawBootEntries(mf)
+    guard index >= 0 && index < list.count else { return }
+    list[index]["stem"] = stem
+    mf["bootEntries"] = list
+    try jsonWrite(mf, to: manifestURL(dir))
+}
+
+/// 追加一个启动项（Logo 用 `stem` 对应图标，名字可随后再改）。
+func addThemeBootEntry(_ dir: URL, stem: String, name: String = "") throws {
+    guard var mf = jsonRead(manifestURL(dir)) else {
+        throw AppError.message("主题缺少 manifest.json")
+    }
+    var list = rawBootEntries(mf)
+    list.append(["stem": stem, "name": name])
+    mf["bootEntries"] = list
+    try jsonWrite(mf, to: manifestURL(dir))
+}
+
+func removeThemeBootEntry(_ dir: URL, index: Int) throws {
+    guard var mf = jsonRead(manifestURL(dir)) else {
+        throw AppError.message("主题缺少 manifest.json")
+    }
+    var list = rawBootEntries(mf)
+    guard index >= 0 && index < list.count else { return }
+    list.remove(at: index)
+    mf["bootEntries"] = list
+    try jsonWrite(mf, to: manifestURL(dir))
+}
+
+/// 恢复默认启动项列表（按家族去重重新推导）。
+func resetThemeBootEntries(_ dir: URL) throws {
+    guard var mf = jsonRead(manifestURL(dir)) else {
+        throw AppError.message("主题缺少 manifest.json")
+    }
+    mf.removeValue(forKey: "bootEntries")
     try jsonWrite(mf, to: manifestURL(dir))
 }
 
@@ -881,18 +1121,90 @@ func addThemeAssets(_ dir: URL, files: [URL]) throws -> Int {
 }
 
 @discardableResult
+/// P1-06: never delete the original before the replacement is known good.
+/// Rejects same-file replacements, stages in the same directory, keeps a copy
+/// of the old asset until the manifest is rebuilt, and rolls back on failure.
 func replaceThemeAsset(_ dir: URL, relative: String, with src: URL) throws -> String {
     guard let dst = themeAssetURL(dir, relative), fm.fileExists(atPath: dst.path) else {
         throw AppError.message("找不到要替换的资源：\(relative)")
     }
+    guard fm.fileExists(atPath: src.path) else {
+        throw AppError.message("新资源不存在：\(src.lastPathComponent)")
+    }
+
+    // Same path — or same inode via a symlink / hard link — would otherwise
+    // delete the only copy of the file.
+    let samePath = src.resolvingSymlinksInPath().standardizedFileURL.path
+        == dst.resolvingSymlinksInPath().standardizedFileURL.path
+    let srcAttrs = try? fm.attributesOfItem(atPath: src.path)
+    let dstAttrs = try? fm.attributesOfItem(atPath: dst.path)
+    let sameInode: Bool = {
+        guard let a = srcAttrs?[.systemFileNumber] as? NSNumber,
+              let b = dstAttrs?[.systemFileNumber] as? NSNumber,
+              let da = srcAttrs?[.deviceIdentifier] as? NSNumber,
+              let db = dstAttrs?[.deviceIdentifier] as? NSNumber else { return false }
+        return a == b && da == db
+    }()
+    guard !samePath, !sameInode else {
+        throw AppError.message("新资源和要替换的资源是同一个文件，未作改动")
+    }
+
     let newExt = src.pathExtension
     let target = (newExt.lowercased() == dst.pathExtension.lowercased() || newExt.isEmpty)
         ? dst : dst.deletingPathExtension().appendingPathExtension(newExt)
-    try fm.removeItem(at: dst)
-    if target != dst && fm.fileExists(atPath: target.path) { try fm.removeItem(at: target) }
-    try fm.copyItem(at: src, to: target)
-    try rebuildThemeManifest(dir)
-    return rel(dir, target)
+    let folder = target.deletingLastPathComponent()
+
+    // A different extension may collide with an existing file. Move it aside
+    // instead of deleting it so it can be restored if anything fails.
+    var extBackup: URL?
+    if target != dst, fm.fileExists(atPath: target.path) {
+        extBackup = folder.appendingPathComponent(
+            "." + target.lastPathComponent + ".bak-" + UUID().uuidString.prefix(8))
+        try fm.moveItem(at: target, to: extBackup!)
+    }
+
+    let staged = folder.appendingPathComponent(".replace-" + UUID().uuidString + ".tmp")
+    var oldCopy: URL?
+    do {
+        try fm.copyItem(at: src, to: staged)
+        if fm.fileExists(atPath: dst.path) {
+            oldCopy = folder.appendingPathComponent(
+                ".replace-old-" + UUID().uuidString + ".bak")
+            try fm.copyItem(at: dst, to: oldCopy!)
+        }
+        if target == dst {
+            // Same URL: replaceItemAt keeps a single atomic rename on APFS.
+            if #available(macOS 10.15, *) {
+                _ = try fm.replaceItemAt(dst, withItemAt: staged,
+                                         backupItemName: nil, options: [])
+            } else {
+                try fm.removeItem(at: dst)
+                try fm.moveItem(at: staged, to: dst)
+            }
+        } else {
+            if fm.fileExists(atPath: dst.path) { try fm.removeItem(at: dst) }
+            try fm.moveItem(at: staged, to: target)
+        }
+        do {
+            try rebuildThemeManifest(dir)
+        } catch {
+            // Restore the original asset and manifest state as far as possible.
+            if let oldCopy = oldCopy, fm.fileExists(atPath: oldCopy.path) {
+                try? fm.removeItem(at: target)
+                try? fm.copyItem(at: oldCopy, to: dst)
+            }
+            throw error
+        }
+        if let oldCopy = oldCopy { try? fm.removeItem(at: oldCopy) }
+        return rel(dir, target)
+    } catch {
+        try? fm.removeItem(at: staged)
+        if let extBackup = extBackup, fm.fileExists(atPath: extBackup.path),
+           !fm.fileExists(atPath: target.path) {
+            try? fm.moveItem(at: extBackup, to: target)
+        }
+        throw error
+    }
 }
 
 func removeThemeAsset(_ dir: URL, relative: String) throws {

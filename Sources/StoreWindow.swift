@@ -9,21 +9,22 @@ import AppKit
 // "应用主题" hands the imported Theme back to the main window's apply flow.
 
 /// 明亮应用商店风配色，与网页商店 CSS token 一致（#f4f6fa / #fff / #2563eb …）。
+/// 用 Design.hex 表达，和网页 CSS 的十六进制值一一对应；数值与旧浮点完全一致。
 enum StorePalette {
-    static let bg         = NSColor(calibratedRed: 0.957, green: 0.965, blue: 0.980, alpha: 1)
+    static let bg         = Design.hex("f4f6fa")
     static let surface    = NSColor.white
-    static let surface2   = NSColor(calibratedRed: 0.969, green: 0.976, blue: 0.988, alpha: 1)
-    static let line       = NSColor(calibratedRed: 0.890, green: 0.910, blue: 0.937, alpha: 1)
-    static let line2      = NSColor(calibratedRed: 0.831, green: 0.859, blue: 0.898, alpha: 1)
-    static let text       = NSColor(calibratedRed: 0.106, green: 0.141, blue: 0.188, alpha: 1)
-    static let muted      = NSColor(calibratedRed: 0.475, green: 0.522, blue: 0.584, alpha: 1)
-    static let accent     = NSColor(calibratedRed: 0.145, green: 0.388, blue: 0.922, alpha: 1)
-    static let accentSoft = NSColor(calibratedRed: 0.918, green: 0.945, blue: 1.000, alpha: 1)
-    static let green      = NSColor(calibratedRed: 0.122, green: 0.616, blue: 0.388, alpha: 1)
+    static let surface2   = Design.hex("f7f9fc")
+    static let line       = Design.hex("e3e8ef")
+    static let line2      = Design.hex("d4dbe5")
+    static let text       = Design.hex("1b2430")
+    static let muted      = Design.hex("798595")
+    static let accent     = Design.hex("2563eb")
+    static let accentSoft = Design.hex("eaf1ff")
+    static let green      = Design.hex("1f9d63")
 }
 
 private func storeCardShadow(_ layer: CALayer, hover: Bool) {
-    layer.shadowColor = NSColor(calibratedRed: 0.086, green: 0.137, blue: 0.235, alpha: 1).cgColor
+    layer.shadowColor = Design.hex("16233c").cgColor
     layer.shadowOpacity = hover ? 0.18 : 0.07
     layer.shadowRadius = hover ? 12 : 5
     layer.shadowOffset = NSSize(width: 0, height: hover ? 5 : 2)
@@ -869,7 +870,7 @@ final class StoreView: NSView {
             detail.localTheme = nil
             renderGrid()
             AppDelegate.shared?.installEFIConfigPackage(zip)
-            self.window?.orderOut(nil)
+            self.controller?.requestDismiss()
             return
         }
         do {
@@ -992,8 +993,24 @@ final class StoreView: NSView {
     }
 }
 
-final class StoreWindowController: NSWindowController {
-    private var view: StoreView { window!.contentView as! StoreView }
+final class StoreWindowController: NSWindowController, EmbeddablePanel {
+    /// 首次访问时缓存，之后即使内容视图被主窗口摘走（内嵌显示）也能安全取用。
+    private var cachedView: StoreView?
+    private var view: StoreView {
+        if let v = cachedView { return v }
+        let v = window!.contentView as! StoreView
+        cachedView = v
+        return v
+    }
+    // MARK: EmbeddablePanel
+    var onDismissRequest: (() -> Void)?
+    var embeddedMode = false
+
+    func detachContentView() -> NSView? {
+        let v = view                       // 先确保已缓存
+        if window?.contentView === v { window?.contentView = NSView(frame: .zero) }
+        return v
+    }
     private var upload: StoreUploadWindowController?
     private var account: StoreAccountWindowController?
     private var profileEdit: StoreProfileEditWindowController?
@@ -1054,12 +1071,15 @@ final class StoreWindowController: NSWindowController {
         a.showWindow(nil)
     }
 
+    /// 调试通道（--storelogin）用：取当前登录窗口控制器。
+    func debugAccountController() -> StoreAccountWindowController? { account }
+
     func openProfile(login: String) {
         guard !login.isEmpty else { return }
         let p = StoreUserProfileWindowController(login: login)
         p.onPickTheme = { [weak self] t in
             guard let self = self else { return }
-            self.window?.makeKeyAndOrderFront(nil)
+            self.view.window?.makeKeyAndOrderFront(nil)
             self.view.selectTheme(t)
             p.window?.orderOut(nil)
             self.userProfile = nil
@@ -1096,11 +1116,12 @@ final class StoreWindowController: NSWindowController {
     func applyTheme(_ theme: Theme) {
         // Hand the imported theme to the main window's apply flow.
         AppDelegate.shared?.applyThemeFromStore(theme)
-        window?.orderOut(nil)
+        requestDismiss()
     }
 
     func openUpload(from storeView: StoreView) {
-        guard let w = window else { return }
+        // 内嵌时 `window` 是自己那个空壳窗口，sheet 必须挂在真正可见的窗口上。
+        guard let w = storeView.window ?? window else { return }
         let u = StoreUploadWindowController()
         u.onSubmitted = { [weak self, weak storeView] in
             storeView?.refresh()
@@ -1125,23 +1146,139 @@ final class StoreWindowController: NSWindowController {
 
 // MARK: - Upload sheet
 
+/// 上传面板里的单张预览图：复用主题库那套 CGImageSource 缩略图管线，
+/// 后台解码 + key 校验，避免滚动/换图时闪错图。
+final class UploadPreviewThumb: NSView {
+    private let iv = NSImageView()
+    private var key = ""
+    override var isFlipped: Bool { true }
+    init() {
+        super.init(frame: .zero)
+        iv.imageScaling = .scaleAxesIndependently
+        iv.wantsLayer = true
+        iv.layer?.backgroundColor = Design.Color.separator.cgColor
+        iv.layer?.cornerRadius = Design.Radius.thumb
+        iv.layer?.masksToBounds = true
+        addSubview(iv)
+    }
+    required init?(coder: NSCoder) { fatalError("init(coder:) unsupported") }
+    override func layout() { super.layout(); iv.frame = bounds }
+    func set(_ url: URL) {
+        let k = "upload:\(url.path)"
+        key = k
+        if let hit = ThemeRowThumbCache.shared.image(k) { iv.image = hit; return }
+        iv.image = nil
+        DispatchQueue.global(qos: .userInitiated).async {
+            guard let img = ThemeRowThumbCache.shared.decode(url, key: k, maxPx: 160) else { return }
+            DispatchQueue.main.async { [weak self] in
+                guard let self, self.key == k else { return }
+                self.iv.image = img
+            }
+        }
+    }
+    func clear() { key = ""; iv.image = nil }
+}
+
+/// 资源包拖拽区：高亮态由外层 StoreUploadView 驱动（它按文件类型分发包/图片）。
+final class UploadDropZone: NSView {
+    let iconF = UI.label("⇩", size: 20, color: StorePalette.accent, align: .center)
+    let titleF = UI.label("拖入资源包（ZIP 或主题文件夹）", size: Design.Font.smallStrong,
+                          weight: .semibold, color: StorePalette.text, align: .center)
+    let subF = UI.label("或点击下方按钮选择 · 也可拖入图片添加为预览图",
+                        size: Design.Font.caption, color: StorePalette.muted, align: .center)
+    private let bg = NSView()
+    var highlighted = false {
+        didSet { applyStyle() }
+    }
+    override var isFlipped: Bool { true }
+    init() {
+        super.init(frame: .zero)
+        bg.wantsLayer = true
+        bg.layer?.cornerRadius = Design.Radius.card
+        bg.layer?.borderWidth = 1.5
+        addSubview(bg)
+        for v in [iconF, titleF, subF] as [NSView] { addSubview(v) }
+        applyStyle()
+    }
+    required init?(coder: NSCoder) { fatalError("init(coder:) unsupported") }
+    private func applyStyle() {
+        bg.layer?.backgroundColor = (highlighted ? StorePalette.accentSoft : StorePalette.surface2).cgColor
+        bg.layer?.borderColor = (highlighted ? StorePalette.accent : StorePalette.line2).cgColor
+    }
+    override func layout() {
+        super.layout()
+        bg.frame = bounds
+        iconF.frame = NSRect(x: 0, y: 6, width: bounds.width, height: 20)
+        titleF.frame = NSRect(x: 0, y: 28, width: bounds.width, height: 16)
+        subF.frame = NSRect(x: 0, y: 45, width: bounds.width, height: 14)
+    }
+}
+
+/// 一个带标题的浅色分组卡片，内容区按 flipped 坐标系（从上往下）布局。
+final class UploadGroupCard: NSView {
+    override var isFlipped: Bool { true }
+    private let bg = NSView()
+    let header: NSTextField
+    init(_ title: String) {
+        header = UI.section(title)
+        super.init(frame: .zero)
+        bg.wantsLayer = true
+        bg.layer?.backgroundColor = StorePalette.surface.cgColor
+        bg.layer?.borderColor = StorePalette.line.cgColor
+        bg.layer?.borderWidth = 1
+        bg.layer?.cornerRadius = Design.Radius.card
+        addSubview(bg)
+        addSubview(header)
+    }
+    required init?(coder: NSCoder) { fatalError("init(coder:) unsupported") }
+    override func layout() {
+        super.layout()
+        bg.frame = NSRect(x: 0, y: 0, width: bounds.width, height: bounds.height - 22)
+        header.frame = NSRect(x: 2, y: 2, width: bounds.width - 4, height: 14)
+    }
+}
+
 final class StoreUploadView: NSView {
     override var isFlipped: Bool { true }
-    let nameF = UI.field("主题名称")
+
+    // 分组卡片（仅作背景装饰，控件仍是本视图的直接子视图，坐标统一）
+    private let cardBasic = UploadGroupCard("基本信息")
+    private let cardType = UploadGroupCard("资源类型")
+    private let cardPkg = UploadGroupCard("资源包")
+    private let cardPrev = UploadGroupCard("预览图")
+    private let cardDesc = UploadGroupCard("详细描述")
+
+    let titleF = UI.label("上传主题 / 资源到商店", size: Design.Font.headline,
+                          weight: .semibold, color: StorePalette.text)
+    let subF = UI.label("填写信息并选择资源包，预览图会展示在商店详情页",
+                        size: Design.Font.caption, color: StorePalette.muted)
+
+    let nameF = UI.field("主题名称 *")
     let authorF = UI.field("作者 / 昵称")
-    let versionF = UI.field("版本（可选）")
+    let versionF = UI.field("版本（可选，如 1.0）")
     let tagsF = UI.field("标签，逗号分隔（如：macOS, 暗色, 极简）")
-    let catLabel = UI.label("资源类型", size: 11, color: .secondaryLabelColor)
+
+    let catLabel = UI.label("类型", size: Design.Font.small, color: StorePalette.muted)
     let categoryPop = NSPopUpButton()
-    let categoryHint = UI.label("", size: 10.5, color: .secondaryLabelColor)
-    let descField = NSTextView(frame: .zero)
+    let categoryHint = UI.label("", size: Design.Font.caption, color: StorePalette.muted)
+
+    let dropZone = UploadDropZone()
     let pkgBtn = UI.button("选择资源包（ZIP 或本机主题）…", height: 26)
-    let pkgLabel = UI.label("未选择", size: 11, color: .secondaryLabelColor)
-    let prevBtn = UI.button("添加预览图…", height: 26)
-    let prevLabel = UI.label("未选择", size: 11, color: .secondaryLabelColor)
+    let pkgLabel = UI.label("未选择资源包", size: Design.Font.small, color: StorePalette.muted)
+    let sizeLabel = UI.label("", size: Design.Font.caption, color: StorePalette.muted, align: .right)
+
+    private let thumbs = (0..<5).map { _ in UploadPreviewThumb() }
+    private let prevBtn = UI.button("添加预览图…", height: 26)
+    private let prevCountF = UI.label("未选择预览图", size: Design.Font.caption, color: StorePalette.muted)
+
+    let descField = NSTextView(frame: .zero)
+    private var scrollBox: NSScrollView?
+
+    let progress = NSProgressIndicator()
+    let progressF = UI.label("", size: Design.Font.caption, color: StorePalette.muted, align: .right)
+    let status = UI.label("", size: Design.Font.small, color: StorePalette.muted)
     let uploadBtn = UI.button("上传", height: 30, accent: true)
     let cancelBtn = UI.button("取消", height: 30)
-    let status = UI.label("", size: 11, color: .secondaryLabelColor)
 
     var onUpload: ((StoreClient.UploadSpec) -> Void)?
     var onCancel: (() -> Void)?
@@ -1180,123 +1317,250 @@ final class StoreUploadView: NSView {
         super.init(frame: frameRect)
         descField.isEditable = true
         descField.isRichText = false
-        descField.font = .systemFont(ofSize: 12)
-        descField.textContainerInset = NSSize(width: 4, height: 4)
-        categoryPop.font = .systemFont(ofSize: 11.5)
+        descField.font = Design.Font.regular()
+        descField.textContainerInset = NSSize(width: 5, height: 5)
+        categoryPop.font = Design.Font.regular(Design.Font.smallStrong)
         categoryPop.addItems(withTitles: StoreCategory.uploadable.map { $0.label })
         categoryPop.target = self; categoryPop.action = #selector(categoryChanged)
         categoryHint.lineBreakMode = .byWordWrapping
-        categoryHint.maximumNumberOfLines = 2
+        categoryHint.maximumNumberOfLines = 3
         updateCategoryHint()
+
+        progress.style = .bar
+        progress.isIndeterminate = false
+        progress.minValue = 0; progress.maxValue = 1; progress.doubleValue = 0
+        progress.isHidden = true
+
         let box = NSScrollView(frame: .zero)
         box.hasVerticalScroller = true
+        box.drawsBackground = true
+        box.backgroundColor = StorePalette.surface
         box.documentView = descField
         box.wantsLayer = true
         box.layer?.borderWidth = 1
-        box.layer?.borderColor = NSColor.separatorColor.cgColor
-        box.layer?.cornerRadius = 5
-        addSubview(box)
-        for v in [nameF, authorF, versionF, tagsF, catLabel, categoryPop,
-                  categoryHint, pkgBtn, pkgLabel, prevBtn,
-                  prevLabel, uploadBtn, cancelBtn, status] as [NSView] { addSubview(v) }
-        (self as StoreUploadView).scrollBox = box
+        box.layer?.borderColor = StorePalette.line.cgColor
+        box.layer?.cornerRadius = Design.Radius.control
+        scrollBox = box
+
+        // 卡片背景先加，控件后加，保证控件画在卡片之上。
+        for v in [cardBasic, cardType, cardPkg, cardPrev, cardDesc] as [NSView] { addSubview(v) }
+        for v in [titleF, subF, nameF, authorF, versionF, tagsF, catLabel,
+                  categoryPop, categoryHint, dropZone, pkgBtn, pkgLabel, sizeLabel] as [NSView] {
+            addSubview(v)
+        }
+        for t in thumbs { addSubview(t) }
+        for v in [prevBtn, prevCountF, box, progress, progressF, status,
+                  uploadBtn, cancelBtn] as [NSView] { addSubview(v) }
+
         pkgBtn.target = self; pkgBtn.action = #selector(choosePkg)
         prevBtn.target = self; prevBtn.action = #selector(choosePrev)
         uploadBtn.target = self; uploadBtn.action = #selector(doUpload)
         cancelBtn.target = self; cancelBtn.action = #selector(doCancel)
+        registerForDraggedTypes(themeDragTypes)
     }
-    var scrollBox: NSScrollView?
     required init?(coder: NSCoder) { fatalError("init(coder:) unsupported") }
 
     /// 从主题库直接上传时预填：名称、简介、已打包的资源与生成的预览图。
     func prefill(name: String, description: String, package: URL?, previews: [URL]) {
         nameF.stringValue = name
         descField.string = description
-        if let p = package {
-            self.package = p
-            pkgLabel.stringValue = p.lastPathComponent
-            pkgLabel.textColor = .labelColor
-        }
-        if !previews.isEmpty {
-            self.previews = previews
-            prevLabel.stringValue = "已选 \(previews.count) 张（自动生成，可更换）"
-            prevLabel.textColor = .labelColor
-        }
+        if let p = package { applyPackage(p) }
+        if !previews.isEmpty { applyPreviews(previews) }
     }
 
     override func layout() {
         super.layout()
         let pad: CGFloat = 18
         let w = bounds.width - pad * 2
-        var y: CGFloat = 14
-        for (f, h) in [(nameF, 24), (authorF, 24), (versionF, 24), (tagsF, 24)] as [(NSTextField, CGFloat)] {
-            f.frame = NSRect(x: pad, y: y, width: w, height: h); y += h + 8
+        let inner: CGFloat = 12
+        let iw = w - inner * 2
+        let bx = pad + inner
+        let head: CGFloat = 26
+        var y: CGFloat = 16
+
+        titleF.frame = NSRect(x: pad, y: y, width: w, height: 20); y += 22
+        subF.frame = NSRect(x: pad, y: y, width: w, height: 13); y += 19
+
+        // 基本信息：两列两行
+        let basicH = head + 26 + 6 + 26 + 6
+        cardBasic.frame = NSRect(x: pad, y: y, width: w, height: basicH)
+        let colW = (iw - 10) / 2
+        nameF.frame = NSRect(x: bx, y: y + head, width: colW, height: 26)
+        authorF.frame = NSRect(x: bx + colW + 10, y: y + head, width: colW, height: 26)
+        versionF.frame = NSRect(x: bx, y: y + head + 32, width: colW, height: 26)
+        tagsF.frame = NSRect(x: bx + colW + 10, y: y + head + 32, width: colW, height: 26)
+        y += basicH + 8
+
+        // 资源类型
+        let typeH = head + 26 + 2 + 28 + 6
+        cardType.frame = NSRect(x: pad, y: y, width: w, height: typeH)
+        catLabel.frame = NSRect(x: bx, y: y + head + 5, width: 40, height: 16)
+        categoryPop.frame = NSRect(x: bx + 44, y: y + head, width: 220, height: 26)
+        categoryHint.frame = NSRect(x: bx, y: y + head + 28, width: iw, height: 30)
+        y += typeH + 8
+
+        // 资源包：拖拽区 + 选择按钮 + 文件名/大小
+        let pkgH = head + 66 + 6 + 26 + 6 + 16 + 6
+        cardPkg.frame = NSRect(x: pad, y: y, width: w, height: pkgH)
+        dropZone.frame = NSRect(x: bx, y: y + head, width: iw, height: 66)
+        pkgBtn.frame = NSRect(x: bx, y: y + head + 72, width: 250, height: 26)
+        pkgLabel.frame = NSRect(x: bx, y: y + head + 104, width: iw - 115, height: 16)
+        sizeLabel.frame = NSRect(x: bx + iw - 110, y: y + head + 104, width: 110, height: 16)
+        y += pkgH + 8
+
+        // 预览图：5 张缩略图 + 添加按钮
+        let prevH = head + 48 + 6 + 26 + 6
+        cardPrev.frame = NSRect(x: pad, y: y, width: w, height: prevH)
+        let tw: CGFloat = 84, th: CGFloat = 48, tgap: CGFloat = 8
+        for (i, t) in thumbs.enumerated() {
+            t.isHidden = i >= previews.count
+            t.frame = NSRect(x: bx + CGFloat(i) * (tw + tgap), y: y + head, width: tw, height: th)
         }
-        catLabel.frame = NSRect(x: pad, y: y + 5, width: 60, height: 16)
-        categoryPop.frame = NSRect(x: pad + 64, y: y, width: 170, height: 26)
-        y += 26 + 4
-        categoryHint.frame = NSRect(x: pad, y: y, width: w, height: 28)
-        y += 28 + 8
-        scrollBox?.frame = NSRect(x: pad, y: y, width: w, height: 70); y += 70 + 8
-        pkgBtn.frame = NSRect(x: pad, y: y, width: 240, height: 26)
-        pkgLabel.frame = NSRect(x: pad + 248, y: y + 5, width: w - 248, height: 16); y += 26 + 8
-        prevBtn.frame = NSRect(x: pad, y: y, width: 120, height: 26)
-        prevLabel.frame = NSRect(x: pad + 128, y: y + 5, width: w - 128, height: 16); y += 26 + 12
-        let bw: CGFloat = (w - 10) / 2
-        uploadBtn.frame = NSRect(x: pad, y: y, width: bw, height: 30)
-        cancelBtn.frame = NSRect(x: pad + bw + 10, y: y, width: bw, height: 30); y += 30 + 6
+        prevBtn.frame = NSRect(x: bx, y: y + head + 54, width: 130, height: 26)
+        prevCountF.frame = NSRect(x: bx + 138, y: y + head + 59, width: iw - 138, height: 16)
+        y += prevH + 8
+
+        // 描述
+        let descH = head + 62 + 4
+        cardDesc.frame = NSRect(x: pad, y: y, width: w, height: descH)
+        scrollBox?.frame = NSRect(x: bx, y: y + head, width: iw, height: 62)
+        y += descH + 10
+
+        // 底部进度 / 状态 / 按钮
+        progress.frame = NSRect(x: pad, y: y, width: w - 96, height: 7)
+        progressF.frame = NSRect(x: pad + w - 92, y: y - 4, width: 92, height: 15)
+        y += 13
         status.frame = NSRect(x: pad, y: y, width: w, height: 16)
+        y += 21
+        let bw = (w - 10) / 2
+        cancelBtn.frame = NSRect(x: pad, y: y, width: bw, height: 28)
+        uploadBtn.frame = NSRect(x: pad + bw + 10, y: y, width: bw, height: 28)
+    }
+
+    private static func readableSize(_ url: URL) -> String {
+        guard let a = try? FileManager.default.attributesOfItem(atPath: url.path),
+              let n = a[.size] as? NSNumber else { return "" }
+        return ByteCountFormatter.string(fromByteCount: n.int64Value, countStyle: .file)
+    }
+
+    /// 统一设置包并显示即时大小 / 超限校验（选包、EFI 生成、拖拽共用）。
+    private func applyPackage(_ url: URL) {
+        package = url
+        pkgLabel.stringValue = url.lastPathComponent
+        pkgLabel.textColor = StorePalette.text
+        let bytes = ((try? FileManager.default.attributesOfItem(atPath: url.path))?[.size] as? NSNumber)?
+            .int64Value ?? 0
+        let over = bytes > 200 * 1024 * 1024
+        sizeLabel.stringValue = Self.readableSize(url) + (over ? " · 超限" : "")
+        sizeLabel.textColor = over ? StorePalette.accent : StorePalette.muted
+    }
+
+    private func applyPreviews(_ urls: [URL]) {
+        previews = Array(urls.prefix(5))
+        prevCountF.stringValue = urls.isEmpty ? "未选择预览图"
+            : "已选 \(urls.count) 张" + (urls.count > 5 ? "（仅显示前 5 张）" : "")
+        prevCountF.textColor = urls.isEmpty ? StorePalette.muted : StorePalette.text
+        for (i, t) in thumbs.enumerated() {
+            if i < previews.count { t.set(previews[i]); t.isHidden = false }
+            else { t.clear(); t.isHidden = true }
+        }
+        needsLayout = true
+    }
+
+    func setStatus(_ text: String, tone: Design.Color.Tone = .normal) {
+        status.stringValue = text
+        switch tone {
+        case .success: status.textColor = StorePalette.green
+        case .danger: status.textColor = .systemRed
+        default: status.textColor = StorePalette.muted
+        }
+    }
+
+    /// 上传进度：hidden 时归零，结束时显示 100%。
+    func setProgress(_ value: Double?) {
+        guard let v = value else {
+            progress.isHidden = true; progress.doubleValue = 0
+            progressF.stringValue = ""; return
+        }
+        progress.isHidden = false
+        progress.doubleValue = v
+        progressF.stringValue = "\(Int((v * 100).rounded()))%"
     }
 
     @objc private func categoryChanged() {
         // 切换类型后旧包可能不再适用（尤其 EFI 包与普通主题包结构不同）。
         package = nil
-        pkgLabel.stringValue = "未选择"
-        pkgLabel.textColor = .secondaryLabelColor
-        status.stringValue = ""
+        pkgLabel.stringValue = "未选择资源包"
+        pkgLabel.textColor = StorePalette.muted
+        sizeLabel.stringValue = ""
+        setStatus("")
         updateCategoryHint()
     }
 
     @objc private func choosePkg() {
         if selectedCategory == .efi {
             guard let gen = onGenerateEFI else {
-                status.stringValue = "生成功能未就绪，请从主窗口重新打开上传面板"
+                setStatus("生成功能未就绪，请从主窗口重新打开上传面板", tone: .danger)
                 return
             }
-            status.stringValue = "正在从所选 EFI 分区读取并生成脱敏配置包…"
+            setStatus("正在从所选 EFI 分区读取并生成脱敏配置包…")
             switch gen() {
             case .success(let u):
-                package = u
-                pkgLabel.stringValue = u.lastPathComponent
-                pkgLabel.textColor = .labelColor
-                status.stringValue = "已生成 EFI 配置包（不含机器标识）"
+                applyPackage(u)
+                setStatus("已生成 EFI 配置包（不含机器标识）", tone: .success)
             case .failure(let e):
-                status.stringValue = "生成失败：\(e.localizedDescription)"
+                setStatus("生成失败：\(e.localizedDescription)", tone: .danger)
             }
             return
         }
         let p = NSOpenPanel()
         p.message = "选择资源包：.zip 资源包，或本机主题所在文件夹"
         p.canChooseFiles = true; p.canChooseDirectories = true
-        p.allowedFileTypes = ["zip"]
+        Design.FileType.allow(["zip"], on: p)
         p.allowsMultipleSelection = false
         guard p.runModal() == .OK, let u = p.url else { return }
-        package = u
-        pkgLabel.stringValue = u.lastPathComponent
-        pkgLabel.textColor = .labelColor
+        applyPackage(u)
+        setStatus("")
     }
 
     @objc private func choosePrev() {
         let p = NSOpenPanel()
-        p.message = "添加预览图（可多选）"
+        p.message = "添加预览图（最多 5 张，可多选）"
         p.canChooseFiles = true; p.canChooseDirectories = false
-        p.allowedFileTypes = ["png", "jpg", "jpeg"]
+        Design.FileType.allow(["png", "jpg", "jpeg"], on: p)
         p.allowsMultipleSelection = true
         guard p.runModal() == .OK else { return }
-        previews = p.urls
-        prevLabel.stringValue = "已选 \(previews.count) 张"
-        prevLabel.textColor = .labelColor
+        applyPreviews(p.urls)
     }
+
+    // MARK: 拖拽
+    private func dragged(_ sender: NSDraggingInfo) -> [URL] {
+        draggedFileURLs(sender.draggingPasteboard)
+    }
+    override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
+        let ok = !dragged(sender).isEmpty
+        dropZone.highlighted = ok
+        return ok ? .copy : []
+    }
+    override func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation {
+        dragged(sender).isEmpty ? [] : .copy
+    }
+    override func draggingExited(_ sender: NSDraggingInfo?) { dropZone.highlighted = false }
+    override func prepareForDragOperation(_ sender: NSDraggingInfo) -> Bool {
+        !dragged(sender).isEmpty
+    }
+    override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
+        dropZone.highlighted = false
+        let urls = dragged(sender)
+        guard !urls.isEmpty else { return false }
+        let images = urls.filter { ["png", "jpg", "jpeg"].contains($0.pathExtension.lowercased()) }
+        let packs = urls.filter { !["png", "jpg", "jpeg"].contains($0.pathExtension.lowercased()) }
+        if !packs.isEmpty, let first = packs.first { applyPackage(first) }
+        if !images.isEmpty { applyPreviews(images) }
+        if packs.isEmpty && images.isEmpty { setStatus("未识别的文件类型", tone: .danger) }
+        return true
+    }
+    override func concludeDragOperation(_ sender: NSDraggingInfo?) { dropZone.highlighted = false }
 
     @objc private func doUpload() {
         let spec = StoreClient.UploadSpec(
@@ -1308,21 +1572,28 @@ final class StoreUploadView: NSView {
                 .filter { !$0.isEmpty },
             category: selectedCategory.rawValue,
             package: package, previews: previews)
-        guard !spec.name.isEmpty else { status.stringValue = "请填写主题名称"; return }
+        guard !spec.name.isEmpty else { setStatus("请填写主题名称", tone: .danger); return }
         if spec.package == nil {
-            status.stringValue = selectedCategory == .efi
-                ? "请先从当前 EFI 分区生成配置包" : "请先选择资源包"
+            setStatus(selectedCategory == .efi
+                ? "请先从当前 EFI 分区生成配置包" : "请先选择资源包", tone: .danger)
             return
         }
         if let p = spec.package,
-           let attr = try? FileManager.default.attributesOfItem(atPath: p.path),
-           let n = attr[.size] as? NSNumber,
+           let n = (try? FileManager.default.attributesOfItem(atPath: p.path))?[.size] as? NSNumber,
            n.doubleValue > 200 * 1024 * 1024 {
-            status.stringValue = "资源包超过 200 MB 上限，请精简后重试"
+            setStatus("资源包超过 200 MB 上限，请精简后重试", tone: .danger)
             return
         }
-        status.stringValue = "正在上传…"
+        setStatus("正在上传…")
+        setProgress(0)
+        uploadBtn.isEnabled = false
         onUpload?(spec)
+    }
+
+    /// 上传结束：恢复按钮、归零进度，由控制器调用。
+    func finishUpload() {
+        uploadBtn.isEnabled = true
+        setProgress(nil)
     }
 
     @objc private func doCancel() { onCancel?() }
@@ -1343,11 +1614,13 @@ final class StoreUploadWindowController: NSWindowController {
     }
 
     convenience init() {
-        let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 460, height: 430),
-                         styleMask: [.titled], backing: .buffered, defer: false)
+        let size = NSSize(width: 540, height: 720)
+        let w = NSWindow(contentRect: NSRect(origin: .zero, size: size),
+                         styleMask: [.titled, .resizable], backing: .buffered, defer: false)
         w.title = "上传主题 / 资源到商店"
         w.isReleasedWhenClosed = false
-        let v = StoreUploadView(frame: NSRect(x: 0, y: 0, width: 460, height: 430))
+        w.minSize = NSSize(width: 480, height: 700)
+        let v = StoreUploadView(frame: NSRect(origin: .zero, size: size))
         w.contentView = v
         self.init(window: w)
     }
@@ -1366,18 +1639,23 @@ final class StoreUploadWindowController: NSWindowController {
     }
 
     private func submit(_ spec: StoreClient.UploadSpec) {
-        StoreClient.upload(spec) { [weak self] result in
+        StoreClient.upload(spec, progress: { [weak self] value in
+            guard let self = self else { return }
+            self.view.setProgress(value)
+            if value >= 1 { self.view.setStatus("正在等待服务器响应…") }
+        }) { [weak self] result in
             guard let self = self else { return }
             DispatchQueue.main.async {
+                self.view.finishUpload()
                 switch result {
                 case .success:
-                    self.view.status.stringValue = "上传成功！"
+                    self.view.setStatus("上传成功！", tone: .success)
                     self.onSubmitted?()
                     if let w = self.window, let p = w.sheetParent {
                         p.endSheet(w, returnCode: .OK)
                     }
                 case .failure(let err):
-                    self.view.status.stringValue = "上传失败：\(err.localizedDescription)"
+                    self.view.setStatus("上传失败：\(err.localizedDescription)", tone: .danger)
                 }
             }
         }

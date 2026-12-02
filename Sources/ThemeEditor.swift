@@ -1,4 +1,5 @@
 import AppKit
+import UniformTypeIdentifiers
 
 // MARK: - Drag & drop helpers (shared with the main window)
 
@@ -161,7 +162,7 @@ final class EditorAssetRowView: NSTableCellView {
     func configure(_ a: EditorAsset) {
         thumb.image = a.isImage
             ? NSImage(contentsOf: a.url)
-            : NSWorkspace.shared.icon(forFileType: a.url.pathExtension)
+            : NSWorkspace.shared.icon(for: UTType(filenameExtension: a.url.pathExtension) ?? .data)
         nameF.stringValue = (a.relative as NSString).lastPathComponent
         subF.stringValue = a.category + (a.dims.isEmpty ? "" : " · " + a.dims) + " · " + a.sizeText
     }
@@ -286,6 +287,7 @@ final class EditorRootView: NSView {
     let finderBtn = UI.button("在 Finder 显示", height: 28)
     let exportBtn = UI.button("导出 ZIP…", height: 28)
     let duplicateBtn = UI.button("另存为副本…", height: 28)
+    let bootBtn = UI.button("启动项…", height: 28)
     let icnsBtn = UI.button("⇄ 图片转 ICNS", height: 28)
     let doneBtn = UI.button("完成", height: 28, accent: true)
     let status = UI.label("", size: 10.5, color: .secondaryLabelColor)
@@ -312,7 +314,7 @@ final class EditorRootView: NSView {
 
         for v in [nameLabel, nameField, variantLabel, variantField, stats, topLine,
                   pane, previewBox, info, labelTitle, labelField, labelBtn, note,
-                  bottomLine, finderBtn, exportBtn, duplicateBtn, icnsBtn,
+                  bottomLine, finderBtn, exportBtn, duplicateBtn, bootBtn, icnsBtn,
                   doneBtn, status] as [NSView] {
             addSubview(v)
         }
@@ -359,9 +361,10 @@ final class EditorRootView: NSView {
         finderBtn.frame = NSRect(x: pad, y: by, width: 124, height: 28)
         exportBtn.frame = NSRect(x: pad + 132, y: by, width: 110, height: 28)
         duplicateBtn.frame = NSRect(x: pad + 250, y: by, width: 124, height: 28)
-        icnsBtn.frame = NSRect(x: pad + 382, y: by, width: 136, height: 28)
+        bootBtn.frame = NSRect(x: pad + 382, y: by, width: 104, height: 28)
+        icnsBtn.frame = NSRect(x: pad + 494, y: by, width: 136, height: 28)
         doneBtn.frame = NSRect(x: bounds.width - pad - 96, y: by, width: 96, height: 28)
-        let statusX = pad + 526
+        let statusX = pad + 638
         status.frame = NSRect(x: statusX, y: by + 6,
                               width: max(40, doneBtn.frame.origin.x - statusX - 8), height: 16)
     }
@@ -384,6 +387,7 @@ final class ThemeEditorWindowController: NSWindowController,
     private var closing = false
     private var converter: ICNSWindowController?
     private var library: AssetLibraryWindowController?
+    private var bootSheet: BootEntrySheetController?
 
     private var root: EditorRootView { window!.contentView as! EditorRootView }
 
@@ -430,6 +434,7 @@ final class ThemeEditorWindowController: NSWindowController,
                          (r.finderBtn, #selector(revealInFinder)),
                          (r.exportBtn, #selector(exportZIP)),
                          (r.duplicateBtn, #selector(saveCopy)),
+                         (r.bootBtn, #selector(openBootEntries)),
                          (r.icnsBtn, #selector(openConverter)),
                          (r.doneBtn, #selector(finish))] as [(NSButton, Selector)] {
             b.target = self; b.action = sel
@@ -781,6 +786,27 @@ final class ThemeEditorWindowController: NSWindowController,
 
     // MARK: Bottom bar
 
+    /// 启动项编辑：改名 / 更换 Logo（从当前主题 logo 选）/ 增删条目。
+    /// 预览按启动项显示；左侧素材列表仍然显示全部图标。
+    @objc private func openBootEntries() {
+        if let c = bootSheet, c.window?.isVisible == true {
+            c.window?.makeKeyAndOrderFront(nil)
+            return
+        }
+        let c = BootEntrySheetController(themeDir: themeDir) { [weak self] in
+            guard let self = self else { return }
+            self.markChanged()
+            self.refreshAssets(keepRelative: self.selectedAsset?.relative)
+        }
+        c.onClose = { [weak self] in self?.bootSheet = nil }
+        bootSheet = c
+        if let w = window {
+            c.showSheet(on: w)
+        } else {
+            c.showWindow(nil)
+        }
+    }
+
     /// Convert a JPG / PNG into an OpenCore .icns and put it straight into the
     /// theme that is currently being edited.
     @objc private func openConverter() {
@@ -810,6 +836,12 @@ final class ThemeEditorWindowController: NSWindowController,
         if let u = image { converter?.debugLoad(u) }
     }
 
+    /// Debug hook: open the boot-entry sheet for build validation.
+    func debugOpenBootEntries() { openBootEntries() }
+
+    /// Debug hook: open the boot-entry logo picker sheet.
+    func debugOpenLogoPicker(row: Int) { bootSheet?.debugOpenLogoPicker(row: row) }
+
     @objc private func revealInFinder() {
         NSWorkspace.shared.activateFileViewerSelecting([themeDir])
     }
@@ -819,7 +851,7 @@ final class ThemeEditorWindowController: NSWindowController,
         p.title = "导出主题包"
         p.nameFieldStringValue = themeName
             .replacingOccurrences(of: "/", with: "-") + ".zip"
-        p.allowedFileTypes = ["zip"]
+        Design.FileType.allow(["zip"], on: p)
         p.canCreateDirectories = true
         p.beginSheetModal(for: window!) { [weak self] resp in
             guard resp == .OK, let u = p.url, let self = self else { return }

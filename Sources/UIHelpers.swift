@@ -8,7 +8,7 @@ import ImageIO
 /// main-thread cost while scrolling the theme list; rows now ask for a small
 /// CGImageSource thumbnail, decode it off the main thread and keep the result
 /// here so reloads / scroll-backs are free.
-private final class ThemeRowThumbCache {
+final class ThemeRowThumbCache {
     static let shared = ThemeRowThumbCache()
     private let lock = NSLock()
     private let cache = NSCache<NSString, NSImage>()
@@ -51,9 +51,9 @@ private final class ThemeRowThumbCache {
 
 
 enum UI {
-    static func label(_ text: String, size: CGFloat = 12,
+    static func label(_ text: String, size: CGFloat = Design.Font.body,
                       weight: NSFont.Weight = .regular,
-                      color: NSColor = .labelColor,
+                      color: NSColor = Design.Color.text,
                       align: NSTextAlignment = .left) -> NSTextField {
         let f = NSTextField(labelWithString: text)
         f.font = .systemFont(ofSize: size, weight: weight)
@@ -65,17 +65,18 @@ enum UI {
     }
 
     static func section(_ text: String) -> NSTextField {
-        label(text.uppercased(), size: 10.5, weight: .semibold, color: .secondaryLabelColor)
+        label(text.uppercased(), size: Design.Font.captionStrong,
+              weight: .semibold, color: Design.Color.textSecondary)
     }
 
     static func button(_ title: String, height: CGFloat = 28,
                        accent: Bool = false) -> NSButton {
         let b = NSButton(title: title, target: nil, action: nil)
         b.bezelStyle = .rounded
-        b.font = .systemFont(ofSize: 12, weight: accent ? .semibold : .regular)
+        b.font = .systemFont(ofSize: Design.Font.body, weight: accent ? .semibold : .regular)
         b.frame.size.height = height
         if accent {
-            b.bezelColor = .controlAccentColor
+            b.bezelColor = Design.Color.accent
             b.contentTintColor = .white
             b.keyEquivalent = "\r"
         }
@@ -85,7 +86,7 @@ enum UI {
     static func checkbox(_ title: String, on: Bool = true) -> NSButton {
         let b = NSButton(checkboxWithTitle: title, target: nil, action: nil)
         b.state = on ? .on : .off
-        b.font = .systemFont(ofSize: 11.5)
+        b.font = Design.Font.regular(Design.Font.smallStrong)
         b.frame.size.height = 20
         return b
     }
@@ -93,7 +94,7 @@ enum UI {
     static func field(_ placeholder: String, value: String = "") -> NSTextField {
         let f = NSTextField(string: value)
         f.placeholderString = placeholder
-        f.font = .systemFont(ofSize: 12)
+        f.font = Design.Font.regular()
         f.bezelStyle = .roundedBezel
         f.frame.size.height = 24
         return f
@@ -102,10 +103,10 @@ enum UI {
     static func card(title: String? = nil) -> NSBox {
         let box = NSBox()
         box.boxType = .custom
-        box.fillColor = .controlBackgroundColor
-        box.borderColor = .separatorColor
+        box.fillColor = Design.Color.surface
+        box.borderColor = Design.Color.separator
         box.borderWidth = 1
-        box.cornerRadius = 8
+        box.cornerRadius = Design.Radius.card
         box.title = title ?? ""
         box.titlePosition = .noTitle
         return box
@@ -114,16 +115,17 @@ enum UI {
     static func hLine() -> NSView {
         let v = NSView()
         v.wantsLayer = true
-        v.layer?.backgroundColor = NSColor.separatorColor.cgColor
+        v.layer?.backgroundColor = Design.Color.separator.cgColor
         v.frame.size.height = 1
         return v
     }
 
     static func badge(_ text: String, color: NSColor) -> NSTextField {
-        let f = label(text, size: 10, weight: .semibold, color: color, align: .center)
+        let f = label(text, size: Design.Font.caption, weight: .semibold,
+                      color: color, align: .center)
         f.wantsLayer = true
         f.layer?.backgroundColor = color.withAlphaComponent(0.14).cgColor
-        f.layer?.cornerRadius = 4
+        f.layer?.cornerRadius = Design.Radius.badge
         return f
     }
 }
@@ -191,15 +193,16 @@ final class FormScroll: NSScrollView {
 final class ThemeRowView: NSTableCellView {
     override var isFlipped: Bool { true }
     private let thumb = NSImageView()
-    private let nameF = UI.label("", size: 12.5, weight: .semibold)
-    private let metaF = UI.label("", size: 10.5, color: .secondaryLabelColor)
-    private let tagF = UI.label("", size: 9.5, weight: .semibold)
+    private let nameF = UI.label("", size: Design.Font.bodyStrong, weight: .semibold)
+    private let metaF = UI.label("", size: Design.Font.captionStrong,
+                                 color: Design.Color.textSecondary)
+    private let tagF = UI.label("", size: Design.Font.micro, weight: .semibold)
     private var thumbKey = ""
 
     private static let placeholder: NSImage = {
         let img = NSImage(size: NSSize(width: 46, height: 46))
         img.lockFocus()
-        NSColor.controlBackgroundColor.setFill()
+        Design.Color.surface.setFill()
         NSRect(x: 0, y: 0, width: 46, height: 46).fill()
         img.unlockFocus()
         return img
@@ -213,10 +216,10 @@ final class ThemeRowView: NSTableCellView {
         addSubview(tagF)
         thumb.imageScaling = .scaleProportionallyUpOrDown
         thumb.wantsLayer = true
-        thumb.layer?.cornerRadius = 5
+        thumb.layer?.cornerRadius = Design.Radius.thumb
         thumb.layer?.masksToBounds = true
         tagF.wantsLayer = true
-        tagF.layer?.cornerRadius = 3
+        tagF.layer?.cornerRadius = Design.Radius.badge
     }
     required init?(coder: NSCoder) { fatalError("init(coder:) unsupported") }
 
@@ -246,7 +249,7 @@ final class ThemeRowView: NSTableCellView {
         if !t.tag.isEmpty {
             tagF.isHidden = false
             tagF.stringValue = " " + t.tag + " "
-            let c: NSColor = t.fromEfi ? .systemOrange : t.real ? .systemGreen : .systemGray
+            let c: NSColor = t.fromEfi ? Design.Color.warning : t.real ? Design.Color.success : .systemGray
             tagF.textColor = c
             tagF.layer?.backgroundColor = c.withAlphaComponent(0.16).cgColor
         } else {
@@ -268,9 +271,10 @@ final class ThemeRowView: NSTableCellView {
 
 final class EFIRowView: NSTableCellView {
     override var isFlipped: Bool { true }
-    private let nameF = UI.label("", size: 12, weight: .semibold)
-    private let subF = UI.label("", size: 10.5, color: .secondaryLabelColor)
-    private let badgesF = UI.label("", size: 10, weight: .medium)
+    private let nameF = UI.label("", size: Design.Font.body, weight: .semibold)
+    private let subF = UI.label("", size: Design.Font.captionStrong,
+                                color: Design.Color.textSecondary)
+    private let badgesF = UI.label("", size: Design.Font.caption, weight: .medium)
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -289,7 +293,7 @@ final class EFIRowView: NSTableCellView {
         else if p.hasOC { tags.append("含 OC") }
         if p.mounted { tags.append("已挂载") }
         badgesF.stringValue = tags.joined(separator: "  ·  ")
-        badgesF.textColor = p.hasConfig ? .systemGreen : .secondaryLabelColor
+        badgesF.textColor = p.hasConfig ? Design.Color.success : Design.Color.textSecondary
     }
 
     override func layout() {
@@ -304,8 +308,9 @@ final class EFIRowView: NSTableCellView {
 
 final class BackupRowView: NSTableCellView {
     override var isFlipped: Bool { true }
-    private let nameF = UI.label("", size: 11.5, weight: .medium)
-    private let subF = UI.label("", size: 10, color: .secondaryLabelColor)
+    private let nameF = UI.label("", size: Design.Font.smallStrong, weight: .medium)
+    private let subF = UI.label("", size: Design.Font.caption,
+                                color: Design.Color.textSecondary)
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -344,6 +349,6 @@ func makeTable(rowHeight: CGFloat) -> (NSScrollView, NSTableView) {
     scroll.hasVerticalScroller = true
     scroll.documentView = table
     scroll.wantsLayer = true
-    scroll.layer?.cornerRadius = 7
+    scroll.layer?.cornerRadius = Design.Radius.table
     return (scroll, table)
 }

@@ -2,6 +2,10 @@
 # Build the native Swift / AppKit OC Theme Studio app bundle.
 set -euo pipefail
 
+# 本机 Xcode 工具链损坏（clang 模块缓存 invalid），必须固定走 CLT：
+# 不设时会撞上 /var/folders/.../ModuleCache/*.pcm is not a valid module file。
+export DEVELOPER_DIR=/Library/Developer/CommandLineTools
+
 HERE="$(cd "$(dirname "$0")" && pwd)"
 ROOT="$(cd "$HERE/.." && pwd)"
 APP="$ROOT/OC Theme Studio (Swift).app"
@@ -44,10 +48,55 @@ if [ -d "$HERE/Store" ]; then
   cp -R "$HERE/Store" "$APP/Contents/Resources/Store"
 fi
 
+# Real QEMU boot preview runtime: QEMU binary, OVMF firmware and a read-only
+# EFI base copied into the app bundle. The app never writes to this base.
+if [ -d "$ROOT/qemu-fa506iv/install" ] && [ -d "$ROOT/qemu-fa506iv/efi-base" ]; then
+  QEMU_RES="$APP/Contents/Resources/QEMU"
+  QEMU_LIB="$QEMU_RES/lib"
+  mkdir -p "$QEMU_RES" "$QEMU_LIB"
+  cp -R "$ROOT/qemu-fa506iv/install/." "$QEMU_RES/"
+  cp -R "$ROOT/qemu-fa506iv/efi-base" "$QEMU_RES/"
+
+  # Rewrite Homebrew absolute dylib paths to paths inside the app bundle so the
+  # DMG does not depend on the developer machine's /usr/local/opt layout.
+  QEMU_BIN="$QEMU_RES/bin/qemu-system-x86_64"
+  queue=("$QEMU_BIN")
+  while [ "${#queue[@]}" -gt 0 ]; do
+    bin="${queue[0]}"
+    queue=("${queue[@]:1}")
+    deps="$(/usr/bin/otool -L "$bin" 2>/dev/null \
+      | /usr/bin/awk 'NR>1 {gsub(/^[ \t]+/, ""); split($0, a, " "); print a[1]}' \
+      | /usr/bin/grep '^/usr/local/' || true)"
+    while IFS= read -r dep; do
+      [ -n "$dep" ] || continue
+      leaf="$(/usr/bin/basename "$dep")"
+      if [ ! -f "$QEMU_LIB/$leaf" ]; then
+        cp "$dep" "$QEMU_LIB/$leaf"
+        chmod u+w "$QEMU_LIB/$leaf"
+        queue+=("$QEMU_LIB/$leaf")
+      fi
+      /usr/bin/install_name_tool -change "$dep" "@executable_path/../lib/$leaf" "$bin" 2>/dev/null || true
+    done <<< "$deps"
+  done
+  for lib in "$QEMU_LIB"/*.dylib; do
+    [ -f "$lib" ] || continue
+    /usr/bin/install_name_tool -id "@executable_path/../lib/$(/usr/bin/basename "$lib")" "$lib" 2>/dev/null || true
+  done
+  echo "==> 已内置 QEMU、EFI 基底与 $(find "$QEMU_LIB" -maxdepth 1 -name '*.dylib' | wc -l | tr -d ' ') 个动态库"
+fi
+
 /usr/bin/plutil -lint "$APP/Contents/Info.plist"
 
+# AppleDouble sidecars (._*) are produced when copying the embedded EFI base
+# from HFS+/FAT. They are not real app resources; if they are sealed into the
+# signature, writing the bundle into an HFS+ DMG changes them into resource
+# forks and Finder reports "app is damaged". Remove them BEFORE signing.
+/usr/bin/find "$APP" -type f -name '._*' -delete
+/usr/bin/xattr -dr com.apple.quarantine "$APP" 2>/dev/null || true
+
 if command -v /usr/bin/codesign >/dev/null 2>&1; then
-  /usr/bin/codesign --force --deep --sign - "$APP" 2>/dev/null || true
+  /usr/bin/codesign --force --deep --sign - "$APP"
+  /usr/bin/codesign --verify --deep --strict "$APP"
 fi
 
 echo "==> 完成：$APP"

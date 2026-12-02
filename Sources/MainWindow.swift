@@ -47,6 +47,148 @@ final class ButtonRowN: NSView {
     }
 }
 
+/// Slim global navigation rail on the far left. Every item reuses an existing
+/// window-controller action — this is purely a new entry point, not a new
+/// navigation model, so the old independent windows keep working unchanged.
+final class SidebarView: NSView {
+    override var isFlipped: Bool { true }
+
+    private let brand = NSImageView()
+    private let titleF = UI.label("快捷入口", size: Design.Font.caption,
+                                  color: Design.Color.textSecondary, align: .center)
+
+    let assetsBtn = SidebarButton(symbol: "photo.on.rectangle", title: "素材库")
+    let bootSimBtn = SidebarButton(symbol: "play.rectangle", title: "QEMU",
+                                   tooltip: "真实 QEMU 引导")
+    let storeBtn = SidebarButton(symbol: "bag", title: "主题商店")
+    let aiBtn = SidebarButton(symbol: "sparkles", title: "AI 生成")
+    let batchDelBtn = SidebarButton(symbol: "trash", title: "批量删除",
+                                    tooltip: "勾选后一次移除多套主题")
+    let helpBtn = SidebarButton(symbol: "questionmark.circle", title: "使用说明")
+
+    private let buttons: [SidebarButton]
+
+    override init(frame frameRect: NSRect) {
+        buttons = [assetsBtn, bootSimBtn, storeBtn, aiBtn, batchDelBtn, helpBtn]
+        super.init(frame: frameRect)
+        wantsLayer = true
+        layer?.backgroundColor = Design.Color.surface.cgColor
+        brand.image = NSApp.applicationIconImage
+        brand.imageScaling = .scaleProportionallyUpOrDown
+        for v in [brand, titleF] as [NSView] { addSubview(v) }
+        for b in buttons { addSubview(b) }
+    }
+    required init?(coder: NSCoder) { fatalError("init(coder:) unsupported") }
+
+    /// 高亮正在内嵌显示的面板（nil = 回到主界面，无高亮）。
+    func setActive(_ id: String?) {
+        for (key, b) in [("assets", assetsBtn), ("qemu", bootSimBtn),
+                         ("store", storeBtn), ("ai", aiBtn)] {
+            b.isActive = (key == id)
+        }
+    }
+
+    override func layout() {
+        super.layout()
+        let w = bounds.width
+        brand.frame = NSRect(x: (w - 30) / 2, y: 18, width: 30, height: 30)
+        titleF.frame = NSRect(x: 4, y: 52, width: w - 8, height: 14)
+        // isFlipped, so y grows downwards; buttons stack from the title down.
+        let bw: CGFloat = w - 12
+        let bh: CGFloat = 52
+        let gap: CGFloat = 6
+        for (i, b) in buttons.enumerated() {
+            b.frame = NSRect(x: 6, y: 74 + CGFloat(i) * (bh + gap),
+                             width: bw, height: bh)
+        }
+    }
+}
+
+/// Icon-over-label button used by the sidebar rail. A plain NSControl is used
+/// instead of NSButton because NSButton's built-in title/image layout breaks
+/// down at this width (labels get clipped and drift off-centre).
+final class SidebarButton: NSControl {
+    override var isFlipped: Bool { true }
+
+    private let iconView = NSImageView()
+    private let label = NSTextField(labelWithString: "")
+    private var hovered = false
+    private var tracking: NSTrackingArea?
+
+    /// 该入口对应的面板正在主窗口内嵌显示。
+    var isActive = false {
+        didSet {
+            guard isActive != oldValue else { return }
+            iconView.contentTintColor = isActive ? Design.Color.accent : Design.Color.textSecondary
+            label.textColor = isActive ? Design.Color.accent : Design.Color.textSecondary
+            refresh(active: hovered || isActive)
+        }
+    }
+
+    init(symbol: String, title: String, tooltip: String? = nil) {
+        super.init(frame: .zero)
+        wantsLayer = true
+        layer?.cornerRadius = Design.Radius.control
+        let glyph = NSImage(systemSymbolName: symbol, accessibilityDescription: title)
+        glyph?.size = NSSize(width: 22, height: 22)
+        iconView.image = glyph
+        iconView.imageScaling = .scaleProportionallyUpOrDown
+        iconView.contentTintColor = Design.Color.textSecondary
+        label.stringValue = title
+        label.font = Design.Font.regular(Design.Font.caption)
+        label.textColor = Design.Color.textSecondary
+        label.alignment = .center
+        label.lineBreakMode = .byTruncatingTail
+        label.maximumNumberOfLines = 1
+        label.isSelectable = false
+        addSubview(iconView)
+        addSubview(label)
+        toolTip = tooltip ?? title
+        setAccessibilityLabel(tooltip ?? title)
+    }
+    required init?(coder: NSCoder) { fatalError("init(coder:) unsupported") }
+
+    override func layout() {
+        super.layout()
+        let w = bounds.width
+        let iconSide: CGFloat = 22
+        let labelH: CGFloat = 13
+        let gap: CGFloat = 3
+        let total = iconSide + gap + labelH
+        let top = max(4, (bounds.height - total) / 2)
+        iconView.frame = NSRect(x: (w - iconSide) / 2, y: top,
+                                width: iconSide, height: iconSide)
+        label.frame = NSRect(x: 2, y: top + iconSide + gap,
+                             width: w - 4, height: labelH)
+    }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let t = tracking { removeTrackingArea(t) }
+        let t = NSTrackingArea(rect: bounds,
+                               options: [.mouseEnteredAndExited, .activeInKeyWindow],
+                               owner: self, userInfo: nil)
+        addTrackingArea(t)
+        tracking = t
+    }
+
+    private func refresh(active: Bool) {
+        layer?.backgroundColor = active
+            ? Design.Color.accent.withAlphaComponent(isActive ? 0.16 : 0.12).cgColor
+            : NSColor.clear.cgColor
+    }
+
+    override func mouseEntered(with event: NSEvent) { hovered = true; refresh(active: true) }
+    override func mouseExited(with event: NSEvent) { hovered = false; refresh(active: isActive) }
+    override func mouseDown(with event: NSEvent) { refresh(active: true) }
+    override func mouseUp(with event: NSEvent) {
+        refresh(active: hovered || isActive)
+        if bounds.contains(convert(event.locationInWindow, from: nil)) {
+            sendAction(action, to: target)
+        }
+    }
+}
+
 final class LibraryColumnView: NSView {
     override var isFlipped: Bool { true }
     let header = UI.section("主题库")
@@ -170,6 +312,9 @@ final class EFIColumnView: NSView {
 
     let ocSection = UI.section("OpenCore 状态")
     let ocInfo = UI.label("", size: 11.5)
+    let canopyBtn = UI.button("安装 / 更新 OpenCanopy.efi 驱动", height: 28)
+    let canopyHint = UI.label("从 OpenCore 同版本 RELEASE 包里选 X64/EFI/OC/Drivers/OpenCanopy.efi；会自动校验架构、启用驱动并备份。",
+                              size: 10, color: .secondaryLabelColor)
 
     let chimeSection = UI.section("开机音效（UEFI → Audio）")
     let chimeState = UI.label("未选择 EFI 分区", size: 11)
@@ -201,9 +346,11 @@ final class EFIColumnView: NSView {
         addSubview(form)
 
         ocInfo.lineBreakMode = .byWordWrapping
-        ocInfo.maximumNumberOfLines = 8
+        ocInfo.maximumNumberOfLines = 11
+        canopyHint.lineBreakMode = .byWordWrapping
+        canopyHint.maximumNumberOfLines = 3
         chimeState.lineBreakMode = .byWordWrapping
-        chimeState.maximumNumberOfLines = 2
+        chimeState.maximumNumberOfLines = 3
         applyHint.lineBreakMode = .byWordWrapping
         applyHint.maximumNumberOfLines = 3
 
@@ -218,10 +365,12 @@ final class EFIColumnView: NSView {
         d.add(ButtonRow(finderBtn, loadCurrentBtn), height: 28)
         d.add(UI.hLine(), height: 1)
         d.add(ocSection, height: 15)
-        d.add(ocInfo, height: 152)
+        d.add(ocInfo, height: 186)
+        d.add(canopyBtn, height: 28)
+        d.add(canopyHint, height: 30)
         d.add(UI.hLine(), height: 1)
         d.add(chimeSection, height: 15)
-        d.add(chimeState, height: 30)
+        d.add(chimeState, height: 42)
         d.add(ButtonRowN([chimeOnBtn, chimeAutoBtn, chimeOffBtn]), height: 28)
         d.add(UI.hLine(), height: 1)
         d.add(optSection, height: 15)
@@ -249,14 +398,11 @@ final class EFIColumnView: NSView {
 final class StatusBarView: NSView {
     let status = UI.label("就绪", size: 11, color: .secondaryLabelColor)
     let spinner = NSProgressIndicator()
-    let version = UI.label("OC Theme Studio · 原生 Swift 版", size: 10,
+    let version = UI.label("OC Theme Studio \(AppUpdater.currentVersion)", size: 10,
                            color: .tertiaryLabelColor)
-    let helpBtn = UI.button("使用说明", height: 22)
-    /// Always-visible entry points for the store and the boot simulator so they
-    /// are not hidden behind a menu.
-    let bootSimBtn = UI.button("▶ 模拟引导", height: 22)
-    let storeBtn = UI.button("🛒 主题商店", height: 22)
-    let assetsBtn = UI.button("🎨 素材库", height: 22)
+    /// 内嵌面板打开时出现的「返回主界面」按钮。
+    let backBtn = UI.button("← 返回主界面", height: 22)
+    private var backShown = false
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -265,24 +411,32 @@ final class StatusBarView: NSView {
         spinner.style = .spinning
         spinner.controlSize = .small
         spinner.isDisplayedWhenStopped = false
-        for v in [status, spinner, version, helpBtn, bootSimBtn, storeBtn,
-                  assetsBtn] as [NSView] {
-            addSubview(v)
-        }
+        backBtn.isHidden = true
+        for v in [status, spinner, version, backBtn] as [NSView] { addSubview(v) }
     }
     required init?(coder: NSCoder) { fatalError("init(coder:) unsupported") }
+
+    /// 内嵌面板显示/隐藏时切换返回入口。
+    func showBack(_ on: Bool) {
+        backShown = on
+        backBtn.isHidden = !on
+        // Esc 等同点返回；隐藏时清掉，避免在主界面误触发。
+        backBtn.keyEquivalent = on ? "\u{1b}" : ""
+        needsLayout = true
+    }
+
     override func layout() {
         super.layout()
         let h = bounds.height
         let w = bounds.width
-        spinner.frame = NSRect(x: 12, y: (h - 16) / 2, width: 16, height: 16)
-        status.frame = NSRect(x: 34, y: (h - 16) / 2, width: w - 556, height: 16)
-        // Right cluster: version · asset library · boot sim · store · help
-        helpBtn.frame = NSRect(x: w - 92, y: (h - 22) / 2, width: 80, height: 22)
-        storeBtn.frame = NSRect(x: w - 184, y: (h - 22) / 2, width: 84, height: 22)
-        bootSimBtn.frame = NSRect(x: w - 284, y: (h - 22) / 2, width: 92, height: 22)
-        assetsBtn.frame = NSRect(x: w - 376, y: (h - 22) / 2, width: 84, height: 22)
-        version.frame = NSRect(x: w - 514, y: (h - 15) / 2, width: 130, height: 15)
+        let backW: CGFloat = 104
+        let sx: CGFloat = backShown ? (12 + backW + 8 + 22) : 34
+        spinner.frame = NSRect(x: sx - 22, y: (h - 16) / 2, width: 16, height: 16)
+        status.frame = NSRect(x: sx, y: (h - 16) / 2, width: max(60, w - sx - 172), height: 16)
+        version.frame = NSRect(x: w - 162, y: (h - 15) / 2, width: 150, height: 15)
+        if backShown {
+            backBtn.frame = NSRect(x: 12, y: (h - 24) / 2, width: backW, height: 24)
+        }
     }
     func set(_ text: String, busy: Bool) {
         status.stringValue = text
@@ -290,28 +444,120 @@ final class StatusBarView: NSView {
     }
 }
 
+/// 可内嵌进主窗口的功能面板。窗口控制器照旧构建内容视图，但可以被主窗口
+/// 「摘走」视图直接内嵌显示，不再需要自己的窗口。
+protocol EmbeddablePanel: AnyObject {
+    /// 内嵌状态下用户点了面板内的关闭入口时，交回主窗口处理。
+    var onDismissRequest: (() -> Void)? { get set }
+    /// 是否处于内嵌模式（内嵌时不再把自己窗口提到前面）。
+    var embeddedMode: Bool { get set }
+    /// 把内容视图从自身窗口摘下来交给主窗口。控制器继续持有该视图。
+    func detachContentView() -> NSView?
+    /// 用户主动关闭：内嵌时请求主窗口收起，独立显示时才关窗口。
+    func requestDismiss()
+}
+
+extension EmbeddablePanel where Self: NSWindowController {
+    func requestDismiss() {
+        if let h = onDismissRequest { h(); return }
+        window?.close()
+    }
+}
+
+/// 主窗口内的功能面板容器：把素材库 / 主题商店 / AI 生成器 / QEMU 的
+/// 内容视图直接搬进来显示，不再各自弹独立窗口。
+final class EmbeddedHostView: NSView {
+    override var isFlipped: Bool { true }
+    private(set) var content: NSView?
+    /// 面板天然尺寸（如 QEMU 控制面板 620×410）。给了就居中显示，否则铺满。
+    private var preferred: NSSize?
+
+    func setContent(_ v: NSView?, preferredSize: NSSize? = nil) {
+        content?.removeFromSuperview()
+        content = v
+        preferred = preferredSize
+        if let v = v {
+            // 固定尺寸的小面板（如 QEMU 控制面板）自带窗口背景，搬进主窗口后
+            // 会显得"浮在空白上"，这里补一层卡片底与描边。
+            v.wantsLayer = true
+            if let _ = preferredSize {
+                v.layer?.backgroundColor = Design.Color.surface.cgColor
+                v.layer?.cornerRadius = Design.Radius.panel
+                v.layer?.borderWidth = 1
+                v.layer?.borderColor = Design.Color.separator.cgColor
+            } else {
+                v.layer?.backgroundColor = NSColor.clear.cgColor
+                v.layer?.cornerRadius = 0
+                v.layer?.borderWidth = 0
+            }
+            addSubview(v)
+            v.autoresizingMask = []
+        }
+        needsLayout = true
+    }
+
+    override func layout() {
+        super.layout()
+        guard let v = content else { return }
+        if let p = preferred, p.width > 0, p.height > 0 {
+            let w = min(p.width, bounds.width - 40)
+            let h = min(p.height, bounds.height - 40)
+            v.frame = NSRect(x: (bounds.width - w) / 2, y: (bounds.height - h) / 2,
+                             width: w, height: h)
+        } else {
+            v.frame = bounds
+        }
+    }
+}
+
 final class RootView: NSView {
+    let sidebar = SidebarView()
     let library = LibraryColumnView()
     let preview = PreviewColumnView()
     let efi = EFIColumnView()
     let statusBar = StatusBarView()
+    /// 功能面板内嵌容器（覆盖侧边栏右侧的全部主体区域）。
+    let host = EmbeddedHostView()
+    private let dividerRail = NSView()
     private let dividerA = NSView()
     private let dividerB = NSView()
     /// Called with the accepted ZIP / folder URLs when the user drops files.
     var onDropFiles: (([URL]) -> Void)?
+    /// 内嵌面板打开时按 Esc → 回到主界面。
+    var onEscape: (() -> Void)?
+    private(set) var embedded = false
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
-        for v in [dividerA, dividerB] {
+        for v in [dividerRail, dividerA, dividerB] {
             v.wantsLayer = true
-            v.layer?.backgroundColor = NSColor.separatorColor.cgColor
+            v.layer?.backgroundColor = Design.Color.separator.cgColor
             addSubview(v)
         }
-        for v in [library, preview, efi, statusBar] as [NSView] { addSubview(v) }
+        host.isHidden = true
+        for v in [sidebar, library, preview, efi, host, statusBar] as [NSView] { addSubview(v) }
         // Accept drops anywhere in the window, not just on the small library column.
         registerForDraggedTypes(themeDragTypes)
     }
     required init?(coder: NSCoder) { fatalError("init(coder:) unsupported") }
+
+    /// 切换「三栏主界面」与「内嵌功能面板」两种形态。
+    func showEmbedded(_ on: Bool) {
+        guard embedded != on else { return }
+        embedded = on
+        host.isHidden = !on
+        for v in [library, preview, efi, dividerA, dividerB] as [NSView] { v.isHidden = on }
+        needsLayout = true
+    }
+
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        // keyCode 53 = Esc：内嵌面板时退回主界面。
+        if embedded, event.keyCode == 53 {
+            onEscape?()
+            return true
+        }
+        return super.performKeyEquivalent(with: event)
+    }
 
     private func accepted(_ sender: NSDraggingInfo) -> [URL] {
         themeInstallDrops(draggedFileURLs(sender.draggingPasteboard))
@@ -346,14 +592,19 @@ final class RootView: NSView {
         // .fullSizeContentView puts content under the title bar; keep the
         // three columns below the ~28pt title-bar strip (same as AssetLibrary).
         let top: CGFloat = 30
+        let railW: CGFloat = 72
         let leftW: CGFloat = 262
         let rightW: CGFloat = min(330, max(290, w * 0.26))
         let bodyH = h - barH - top
-        library.frame = NSRect(x: 0, y: barH, width: leftW, height: bodyH)
-        preview.frame = NSRect(x: leftW, y: barH, width: w - leftW - rightW, height: bodyH)
+        sidebar.frame = NSRect(x: 0, y: barH, width: railW, height: bodyH)
+        library.frame = NSRect(x: railW, y: barH, width: leftW, height: bodyH)
+        preview.frame = NSRect(x: railW + leftW, y: barH,
+                               width: w - railW - leftW - rightW, height: bodyH)
         efi.frame = NSRect(x: w - rightW, y: barH, width: rightW, height: bodyH)
-        dividerA.frame = NSRect(x: leftW, y: barH, width: 1, height: bodyH)
+        dividerRail.frame = NSRect(x: railW, y: barH, width: 1, height: bodyH)
+        dividerA.frame = NSRect(x: railW + leftW, y: barH, width: 1, height: bodyH)
         dividerB.frame = NSRect(x: w - rightW, y: barH, width: 1, height: bodyH)
+        host.frame = NSRect(x: railW, y: barH, width: w - railW, height: bodyH)
         statusBar.frame = NSRect(x: 0, y: 0, width: w, height: barH)
     }
 }
@@ -368,6 +619,8 @@ final class MainWindowController: NSWindowController, NSTableViewDataSource,
     private var scanResult = EFIScanResult()
     private var backups: [BackupItem] = []
     private var selectedTheme: Theme?
+    /// 上一次同步到界面的多选数量，用于判断是否需要清掉状态栏提示。
+    private var multiSelectCount = 0
     private var selectedPartition: EFIPartition?
     private var selectedBackup: BackupItem?
     private var autoVariant = ""
@@ -378,7 +631,7 @@ final class MainWindowController: NSWindowController, NSTableViewDataSource,
     private var bootWindow: BootScanWindowController?
     private var storeWindow: StoreWindowController?
     private var storeUpload: StoreUploadWindowController?
-    private var bootSimWindow: BootSimWindowController?
+    private var bootSimWindow: QEMUBootWindowController?
     private var assetWindow: AssetLibraryWindowController?
     private var aiWindow: AIThemeWindowController?
     /// Row the context menu was opened on (‑1 = use the selected row).
@@ -390,7 +643,7 @@ final class MainWindowController: NSWindowController, NSTableViewDataSource,
             styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
             backing: .buffered, defer: false)
         window.title = "OC Theme Studio"
-        window.minSize = NSSize(width: 1080, height: 680)
+        window.minSize = NSSize(width: 1160, height: 680)
         window.center()
         window.setFrameAutosaveName("OCThemeStudioSwiftMainWindow")
         self.init(window: window)
@@ -409,6 +662,8 @@ final class MainWindowController: NSWindowController, NSTableViewDataSource,
         r.library.table.delegate = self
         r.library.table.target = self
         r.library.table.action = #selector(themeTableClicked)
+        // 支持 ⇧ 连选 / ⌘ 点选 / ⌘A 全选，配合「－ 删除」做批量移除。
+        r.library.table.allowsMultipleSelection = true
         r.efi.efiTable.dataSource = self
         r.efi.efiTable.delegate = self
         r.efi.efiTable.target = self
@@ -450,14 +705,21 @@ final class MainWindowController: NSWindowController, NSTableViewDataSource,
         r.preview.labelsChk.action = #selector(previewOptionChanged)
         r.preview.selectChk.target = self
         r.preview.selectChk.action = #selector(previewOptionChanged)
-        r.statusBar.helpBtn.target = self
-        r.statusBar.helpBtn.action = #selector(showHelp)
-        r.statusBar.storeBtn.target = self
-        r.statusBar.storeBtn.action = #selector(openStore)
-        r.statusBar.bootSimBtn.target = self
-        r.statusBar.bootSimBtn.action = #selector(openBootSim)
-        r.statusBar.assetsBtn.target = self
-        r.statusBar.assetsBtn.action = #selector(openAssetLibrary)
+        // Global entries now live in the left rail; all reuse existing actions.
+        let s = r.sidebar
+        for (b, sel) in [(s.assetsBtn, #selector(openAssetLibrary)),
+                         (s.bootSimBtn, #selector(openBootSim)),
+                         (s.storeBtn, #selector(openStore)),
+                         (s.aiBtn, #selector(openAIThemeGenerator)),
+                         (s.batchDelBtn, #selector(openBatchDelete)),
+                         (s.helpBtn, #selector(showHelp))] as [(NSControl, Selector)] {
+            b.target = self; b.action = sel
+        }
+
+        // 内嵌面板的返回入口：状态栏按钮 + Esc。
+        r.statusBar.backBtn.target = self
+        r.statusBar.backBtn.action = #selector(backToMain)
+        r.onEscape = { [weak self] in self?.closeEmbeddedPanel() }
 
         let e = r.efi
         for (b, sel) in [(e.scanBtn, #selector(scanEFI)),
@@ -465,6 +727,7 @@ final class MainWindowController: NSWindowController, NSTableViewDataSource,
                          (e.unmountBtn, #selector(unmountEFI)),
                          (e.finderBtn, #selector(openFinder)),
                          (e.loadCurrentBtn, #selector(loadCurrentTheme)),
+                         (e.canopyBtn, #selector(installCanopyDriver)),
                          (e.applyBtn, #selector(confirmApply)),
                          (e.restoreBtn, #selector(confirmRestore)),
                          (e.chimeOnBtn, #selector(setChimeOn)),
@@ -482,12 +745,23 @@ final class MainWindowController: NSWindowController, NSTableViewDataSource,
         NotificationCenter.default.addObserver(self,
             selector: #selector(appWillTerminate),
             name: NSApplication.willTerminateNotification, object: nil)
+        // 后台 U 盘检测完成：重载当前主题让启动项预览包含/移除 U 盘项。
+        NotificationCenter.default.addObserver(self,
+            selector: #selector(bootEntriesRefreshed),
+            name: .ocBootEntriesRefreshed, object: nil)
+    }
+
+    @objc private func bootEntriesRefreshed() {
+        guard let t = selectedTheme else { return }
+        selectTheme(t)
     }
 
     /// Used only by the build-validation `--debug ... --editor` mode.
     func debugOpenEditor() { editSelectedTheme() }
     func debugSelectEditorAsset(_ row: Int) { editor?.debugSelectAsset(row) }
     func debugOpenEditorConverter(_ image: URL? = nil) { editor?.debugOpenConverter(image) }
+    func debugOpenBootEntries() { editor?.debugOpenBootEntries() }
+    func debugOpenLogoPicker(row: Int) { editor?.debugOpenLogoPicker(row: row) }
     func debugOpenDesign() { openDesignEditor() }
     func debugDesignAddText(_ s: String) { designWindow?.debugAddText(s) }
     func debugDesignMove(dx: Double, dy: Double) { designWindow?.debugMoveSelected(dx: dx, dy: dy) }
@@ -507,14 +781,44 @@ final class MainWindowController: NSWindowController, NSTableViewDataSource,
         syncThemeSelection()
     }
 
+    /// 多选验证用：一次性选中若干行。
+    func debugSelectRows(_ rows: [Int]) {
+        let idx = IndexSet(rows.filter { $0 >= 0 && $0 < themes.count })
+        guard !idx.isEmpty else { return }
+        root.library.table.selectRowIndexes(idx, byExtendingSelection: false)
+        syncThemeSelection()
+    }
+
+    /// 批量移除验证用：跳过确认弹窗，直接按名字移除（只用于 --debug 通道）。
+    func debugBatchRemove(_ names: [String]) -> [String] {
+        let targets = themes.filter { names.contains($0.name) }
+        guard !targets.isEmpty else { return [] }
+        performRemoval(targets)
+        return targets.map(\.name)
+    }
+
     /// Single source of truth for "which theme is being previewed".
     private func syncThemeSelection() {
-        let row = root.library.table.selectedRow
+        let table = root.library.table
+        let rows = table.selectedRowIndexes
+        let row = rows.first ?? -1
         guard row >= 0 && row < themes.count else { return }
         if ProcessInfo.processInfo.environment["OCTHEME_DEBUG"] == "1" {
-            appLog("syncThemeSelection row=\(row) theme=\(themes[row].name)")
+            appLog("syncThemeSelection row=\(row) theme=\(themes[row].name) count=\(rows.count)")
         }
         selectTheme(themes[row])
+        updateMultiSelectHint(rows.count)
+    }
+
+    /// 多选时在状态栏提示可批量移除，并把按钮文字带上数量；退回单选时还原。
+    private func updateMultiSelectHint(_ count: Int) {
+        root.library.deleteBtn.title = count > 1 ? "－ 删除 \(count)" : "－ 删除"
+        if count > 1 {
+            root.statusBar.set("已选中 \(count) 套主题 · 点「－ 删除」可批量移除", busy: false)
+        } else if multiSelectCount > 1 && !busy {
+            root.statusBar.set("就绪", busy: false)
+        }
+        multiSelectCount = count
     }
 
     // MARK: Table data source
@@ -579,8 +883,8 @@ final class MainWindowController: NSWindowController, NSTableViewDataSource,
         root.library.table.reloadData()
         root.library.foot.stringValue =
             "共 \(themes.count) 套主题 · 拖入 ZIP / 文件夹即可安装\n"
-            + "右键主题：设计 / 重命名 / 修复目录 / 识别启动项\n"
-            + "「＋ 新建」可选预设图标集，免去手动拖图标"
+            + "⇧/⌘ 多选后点「－ 删除」可批量移除\n"
+            + "右键主题：设计 / 重命名 / 修复目录 / 识别启动项"
         if let id = selectId, let t = themes.first(where: { $0.id == id }) {
             selectTheme(t)
             let row = themes.firstIndex { $0.id == id } ?? 0
@@ -600,7 +904,7 @@ final class MainWindowController: NSWindowController, NSTableViewDataSource,
         let (bw, bh) = t.backgroundSize
         let sizeText = bw > 0 ? " · 背景 \(bw)×\(bh)" : ""
         let designNote = t.layout == nil ? "" : " · ✎ 可视化设计"
-        p.statsF.stringValue = "\(t.icons.count) 个启动项 · \(t.fileCount) 个文件 · \(t.sizeText)"
+        p.statsF.stringValue = "\(t.bootEntries.count) 个启动项 · \(t.fileCount) 个文件 · \(t.sizeText)"
             + " · 字体 \(t.fontCount) · 标签 \(t.labelCount) · 声音 \(t.soundCount)"
             + sizeText + designNote
 
@@ -737,7 +1041,7 @@ final class MainWindowController: NSWindowController, NSTableViewDataSource,
     @objc func chooseZip() {
         let p = NSOpenPanel()
         p.message = "选择 OpenCore 主题 ZIP 包（支持 EFI/OC/Resources 结构与多变体主题）"
-        p.allowedFileTypes = ["zip"]
+        Design.FileType.allow(["zip"], on: p)
         p.canChooseDirectories = false
         p.allowsMultipleSelection = false
         p.beginSheetModal(for: window!) { [weak self] resp in
@@ -798,17 +1102,86 @@ final class MainWindowController: NSWindowController, NSTableViewDataSource,
     }
 
     @objc func removeSelectedTheme() {
-        guard let t = contextTheme() ?? selectedTheme else { return }
-        confirm("移除主题", "确定从主题库移除「\(t.name)」？只会删除本机的主题副本，不会改动 EFI。",
-                ok: "移除", danger: true) {
-            do {
-                if self.editor?.themeId == t.id { self.editor?.window?.close() }
-                try ThemeLibrary.shared.remove(t)
-                self.reloadLibrary()
-                self.notify("已移除", "「\(t.name)」已从主题库移除。")
-            } catch {
-                self.notify("移除失败", error.localizedDescription, critical: true)
+        // 多选（⇧ / ⌘ / ⌘A）时按选区批量移除；右键菜单只针对右键那一行。
+        let rows = root.library.table.selectedRowIndexes
+        var targets: [Theme] = rows.compactMap { ($0 >= 0 && $0 < themes.count) ? themes[$0] : nil }
+        if targets.isEmpty, let t = contextTheme() ?? selectedTheme { targets = [t] }
+        guard !targets.isEmpty else { return }
+
+        if targets.count == 1 {
+            let t = targets[0]
+            confirm("移除主题", "确定从主题库移除「\(t.name)」？主题副本会移到废纸篓，EFI 里的主题不受影响。",
+                    ok: "移除", danger: true) {
+                self.performRemoval([t])
             }
+            return
+        }
+
+        // 批量：列出前几个名字 + 总数 + 占用空间，避免"删了什么都不知道"。
+        let names = targets.prefix(6).map { "· \($0.name)" }.joined(separator: "\n")
+        let more = targets.count > 6 ? "\n… 等共 \(targets.count) 套" : ""
+        let total = targets.reduce(0) { $0 + $1.sizeBytes }
+        let sizeText = ByteCountFormatter.string(fromByteCount: Int64(total), countStyle: .file)
+        confirm("批量移除 \(targets.count) 套主题",
+                "以下主题会移到废纸篓（可从废纸篓恢复），共占用 \(sizeText)：\n\n\(names)\(more)\n\nEFI 中已应用的主题不受影响。",
+                ok: "全部移除", danger: true) {
+            self.performRemoval(targets)
+        }
+    }
+
+    /// 批量删除弹窗（sheet）；同一时间只允许一个。
+    private var batchSheet: BatchDeleteSheet?
+
+    /// 侧边栏「批量删除」：弹出勾选列表，确认后统一移除。
+    @objc func openBatchDelete() {
+        guard batchSheet == nil, let w = window else { return }
+        guard !themes.isEmpty else {
+            notify("主题库是空的", "先导入主题，再用批量删除。")
+            return
+        }
+        let s = BatchDeleteSheet(themes: themes) { [weak self] picked in
+            self?.performRemoval(picked)
+        }
+        batchSheet = s
+        guard let sheet = s.window else { batchSheet = nil; return }
+        w.beginSheet(sheet) { [weak self] _ in self?.batchSheet = nil }
+    }
+
+    // MARK: 批量删除弹窗的调试入口（--batchsheet）
+
+    /// 返回 nil 表示弹窗没起来；否则给出勾选/总数/按钮状态的摘要。
+    func debugBatchSheet(check idx: [Int], query: String) -> String? {
+        guard let s = batchSheet else { return nil }
+        if !query.isEmpty { s.debugSetQuery(query) }
+        if !idx.isEmpty { s.debugCheck(idx) }
+        let parts = ["checked=\(s.debugCheckedCount)",
+                     "shown=\(s.debugShownCount)",
+                     "confirmEnabled=\(s.debugConfirmEnabled)",
+                     "text=\(s.debugCountText)"]
+        return parts.joined(separator: " ")
+    }
+
+    /// 执行移除：先关掉引用了这些主题的编辑器窗口，再统一从主题库移除。
+    private func performRemoval(_ targets: [Theme]) {
+        let ids = Set(targets.map(\.id))
+        if let e = editor, ids.contains(e.themeId) { e.window?.close(); editor = nil }
+        if let d = designWindow, ids.contains(d.themeId) { d.window?.close(); designWindow = nil }
+        if let t = selectedTheme, ids.contains(t.id) { selectedTheme = nil }
+
+        let result = ThemeLibrary.shared.remove(targets)
+        multiSelectCount = 0
+        reloadLibrary()
+        updateApplyButton()
+
+        if result.failed.isEmpty {
+            let what = targets.count == 1 ? "「\(targets[0].name)」" : "\(result.removed) 套主题"
+            notify("已移除", "\(what)已从主题库移除，可在废纸篓恢复。")
+            root.statusBar.set("已移除 \(result.removed) 套主题", busy: false)
+        } else {
+            notify("部分移除失败",
+                   "成功 \(result.removed) 套，失败 \(result.failed.count) 套：\n"
+                   + result.failed.joined(separator: "、"),
+                   critical: true)
         }
     }
 
@@ -909,24 +1282,15 @@ final class MainWindowController: NSWindowController, NSTableViewDataSource,
 
     /// Open the theme store window (list / detail / download / upload).
     @objc func openStore() {
-        if let s = storeWindow, s.window?.isVisible == true {
-            s.showWindow(nil)
-            s.window?.makeKeyAndOrderFront(nil)
-            return
-        }
+        if let s = storeWindow { embedPanel("store", title: "主题商店", controller: s); return }
         let s = StoreWindowController()
         storeWindow = s
-        s.showWindow(nil)
-        s.window?.makeKeyAndOrderFront(nil)
+        embedPanel("store", title: "主题商店", controller: s)
     }
 
     /// AI theme generator: prompt -> design -> locally rendered full theme.
     @objc func openAIThemeGenerator() {
-        if let a = aiWindow, a.window?.isVisible == true {
-            a.showWindow(nil)
-            a.window?.makeKeyAndOrderFront(nil)
-            return
-        }
+        if let a = aiWindow { embedPanel("ai", title: "AI 主题生成器", controller: a); return }
         let a = AIThemeWindowController()
         aiWindow = a
         a.onClose = { [weak self] in self?.aiWindow = nil }
@@ -936,36 +1300,66 @@ final class MainWindowController: NSWindowController, NSTableViewDataSource,
             self.updateApplyButton()
             self.root.statusBar.set("已生成并选中新主题 · 可直接应用到 EFI", busy: false)
         }
-        a.showWindow(nil)
-        a.window?.makeKeyAndOrderFront(nil)
+        embedPanel("ai", title: "AI 主题生成器", controller: a)
     }
 
     /// Browse / maintain the bundled + user-imported wallpaper & icon pool.
-    /// From a theme editor the same window additionally offers "apply to theme".
     @objc func openAssetLibrary() {
-        if let a = assetWindow, a.window?.isVisible == true {
-            a.showWindow(nil)
-            a.window?.makeKeyAndOrderFront(nil)
-            return
-        }
+        if let a = assetWindow { embedPanel("assets", title: "素材库 · 图标与壁纸", controller: a); return }
         let a = AssetLibraryWindowController(mode: .browse)
         assetWindow = a
         a.onClose = { [weak self] in self?.assetWindow = nil }
-        a.showWindow(nil)
-        a.window?.makeKeyAndOrderFront(nil)
+        embedPanel("assets", title: "素材库 · 图标与壁纸", controller: a)
     }
 
-    /// Open the full-screen simulated boot / startup overlay. It reads the real
-    /// host EFI theme when available and otherwise shows the current selection.
+    /// Launch the selected theme inside a real OpenCore boot in QEMU. The VM
+    /// uses a temporary EFI copy, so the mounted host EFI is never changed.
     @objc func openBootSim() {
-        if let b = bootSimWindow, b.window?.isVisible == true {
-            b.showBoot()
-            return
-        }
-        let b = BootSimWindowController(fallback: selectedTheme)
+        if let b = bootSimWindow { embedPanel("qemu", title: "真实 QEMU 引导", controller: b); return }
+        let b = QEMUBootWindowController(theme: selectedTheme)
         bootSimWindow = b
         b.onClosed = { [weak self] in self?.bootSimWindow = nil }
-        b.showBoot()
+        b.embeddedMode = true
+        // 内嵌时不自动开跑：QEMU 的虚拟机画面由 QEMU 自己开 Cocoa 窗口，
+        // 点一下侧边栏就弹一个虚拟机窗口太唐突，改为由用户按「▶ 启动」。
+        embedPanel("qemu", title: "真实 QEMU 引导", controller: b)
+    }
+
+    // MARK: - 内嵌功能面板
+
+    /// 当前内嵌显示的面板 id（nil = 三栏主界面）。
+    private var embeddedId: String?
+
+    /// 把功能面板的内容视图搬进主窗口显示。再点同一个入口 = 收起回主界面。
+    private func embedPanel(_ id: String, title: String,
+                            controller: NSWindowController & EmbeddablePanel) {
+        if embeddedId == id { closeEmbeddedPanel(); return }
+        controller.embeddedMode = true
+        controller.onDismissRequest = { [weak self] in self?.closeEmbeddedPanel() }
+        guard let v = controller.detachContentView() else { return }
+        embeddedId = id
+        // QEMU 控制面板是固定尺寸的小面板，居中显示；其余面板铺满。
+        let preferred: NSSize? = (id == "qemu") ? NSSize(width: 620, height: 410) : nil
+        root.host.setContent(v, preferredSize: preferred)
+        root.showEmbedded(true)
+        root.statusBar.showBack(true)
+        root.sidebar.setActive(id)
+        root.statusBar.set(title, busy: false)
+        window?.makeKeyAndOrderFront(nil)
+    }
+
+    /// 状态栏「← 返回主界面」按钮。
+    @objc func backToMain() { closeEmbeddedPanel() }
+
+    /// 收起内嵌面板，回到三栏主界面。面板控制器与其视图保持存活，状态不丢。
+    private func closeEmbeddedPanel() {
+        guard embeddedId != nil else { return }
+        embeddedId = nil
+        root.host.setContent(nil)
+        root.showEmbedded(false)
+        root.statusBar.showBack(false)
+        root.sidebar.setActive(nil)
+        root.statusBar.set("就绪", busy: false)
     }
 
     /// Apply a theme that came from the store: select it, scan for a mounted EFI
@@ -1022,8 +1416,14 @@ final class MainWindowController: NSWindowController, NSTableViewDataSource,
         """
         confirm("确认写入 EFI 配置包", text, ok: "写入配置包", danger: true) {
             self.runBusy("正在写入 EFI 配置包（可能需要管理员授权）…", {
-                EFIActions.installConfigPackage(zip: zip, device: p.device,
-                                                mount: p.mountPoint)
+                var exp = EFIWriteExpectation()
+                exp.files = ["Resources"]
+                return EFIWriteCoordinator.perform(operation: .installConfigPackage,
+                                                   device: p.device, mount: p.mountPoint,
+                                                   expectation: exp) {
+                    EFIActions.installConfigPackage(zip: zip, device: p.device,
+                                                    mount: p.mountPoint)
+                }
             }) { (r: ActionResult) in
                 self.reloadBackups()
                 self.refreshInspect()
@@ -1148,7 +1548,7 @@ final class MainWindowController: NSWindowController, NSTableViewDataSource,
         let p = NSSavePanel()
         p.title = "导出主题 ZIP"
         p.nameFieldStringValue = t.name + ".zip"
-        p.allowedFileTypes = ["zip"]
+        Design.FileType.allow(["zip"], on: p)
         guard p.runModal() == .OK, let url = p.url else { return }
         do {
             try exportTheme(t, to: url)
@@ -1179,7 +1579,7 @@ final class MainWindowController: NSWindowController, NSTableViewDataSource,
                 let zip = Paths.scratch.appendingPathComponent(
                     "store_upload_\(UUID().uuidString).zip")
                 try exportTheme(t, to: zip)
-                var bits = ["\(t.icons.count) 个启动项", "\(t.fileCount) 个文件"]
+                var bits = ["\(t.bootEntries.count) 个启动项", "\(t.fileCount) 个文件"]
                 if !t.sizeText.isEmpty { bits.append(t.sizeText) }
                 if !t.pickerVariant.isEmpty { bits.append("PickerVariant: \(t.pickerVariant)") }
                 let desc = "由 OC Theme Studio 主题库上传。\n" + bits.joined(separator: " · ")
@@ -1211,7 +1611,7 @@ final class MainWindowController: NSWindowController, NSTableViewDataSource,
     /// 用真实 Boot Picker 渲染 1-3 张预览图 PNG（不同选中项），写到 scratch。
     /// 必须在主线程调用（AppKit 视图渲染）。
     private func renderStorePreviews(_ t: Theme) -> [URL] {
-        let count = t.icons.count
+        let count = t.bootEntries.count
         var picks = [0]
         if count > 2 { picks.append(count / 2) }
         if count > 1 { picks.append(count - 1) }
@@ -1350,19 +1750,36 @@ final class MainWindowController: NSWindowController, NSTableViewDataSource,
                     "PickerMode：\(i.pickerMode.isEmpty ? "—" : i.pickerMode)",
                     "PickerVariant：\(i.pickerVariant.isEmpty ? "—" : i.pickerVariant)",
                     "主题目录：\(i.imageVariantPresent ? "存在" : "缺失 ← 会显示文字菜单")",
-                    "OpenCanopy：\(i.canopyInConfig ? "已启用" : "未启用") · \(i.canopyDriverFile ? "驱动存在" : "驱动缺失")",
+                    "OpenCanopy：\(i.canopyInConfig ? "已启用" : "未启用") · \(i.canopyDriverFile ? "驱动存在" : "驱动缺失")"
+                        + (i.canopyDriverFile ? " · 架构 \(i.canopyArch.display)" : ""),
                     "Resources：Image \(i.resources["Image"] ?? 0) · Font \(i.resources["Font"] ?? 0)" +
                         " · Label \(i.resources["Label"] ?? 0) · Audio \(i.resources["Audio"] ?? 0)",
                     "图形菜单：\(i.graphicalReady ? "配置就绪" : "配置不完整")",
                 ]
+                if !i.canopyAdvice.isEmpty {
+                    lines.append("图形引导：\(i.canopyAdvice)")
+                }
                 if i.audioPresent {
                     let policy = i.audioSupport
-                        ? (i.playChime == "Enable" ? "每次启动必响"
-                           : (i.playChime == "Auto" ? "跟随系统设置" : "当前：\(i.playChime)"))
-                        : "关闭"
-                    e.chimeState.stringValue = "开机音效：\(policy) · 声卡 \(i.audioDevice.isEmpty ? "未配置" : i.audioDevice)"
+                        ? (i.chimePolicy == "Enabled" ? "每次启动必响"
+                           : (i.chimePolicy == "Auto" ? "跟随系统设置" : "禁用"))
+                        : "关闭（AudioSupport=false）"
+                    let dxe = i.audioDxeDriverFile
+                        ? (i.audioDxeInConfig ? "AudioDxe 就绪" : "AudioDxe 未启用")
+                        : "AudioDxe 缺失"
+                    let asset = i.chimeAsset
+                    let fileLine = asset.selectedName.isEmpty
+                        ? "音效文件：缺失"
+                        : "音效文件：\(asset.shortState)\(asset.ok && !asset.detail.isEmpty ? " · \(asset.detail)" : "")"
+                    e.chimeState.stringValue =
+                        "开机音效：\(policy) · \(dxe) · 声卡 \(i.audioDevice.isEmpty ? "未配置" : i.audioDevice)\n"
+                        + fileLine
+                    if !i.audioAdvice.isEmpty {
+                        lines.append("音效引导：\(i.audioAdvice)")
+                    }
                 } else {
-                    e.chimeState.stringValue = "开机音效：config.plist 无 UEFI → Audio 配置"
+                    e.chimeState.stringValue = "开机音效：config.plist 无 UEFI → Audio 配置\n"
+                        + "音效文件：\(i.chimeAsset.shortState)"
                 }
             } else {
                 lines.append("无法读取 OpenCore 配置")
@@ -1402,11 +1819,64 @@ final class MainWindowController: NSWindowController, NSTableViewDataSource,
 
     // MARK: Boot chime toggle
 
+    @objc private func installCanopyDriver() {
+        guard let p = selectedPartition, p.mounted else {
+            notify("未选择 EFI 分区", "请先在 EFI 分区列表里选中并挂载目标分区。", critical: true)
+            return
+        }
+        let panel = NSOpenPanel()
+        panel.message = "选择 OpenCanopy.efi（从与你 OpenCore 同版本的 RELEASE 包里解压）"
+        Design.FileType.allow(["efi"], on: panel)
+        panel.canChooseDirectories = false
+        panel.allowsMultipleSelection = false
+        panel.beginSheetModal(for: window!) { [weak self] resp in
+            guard resp == .OK, let url = panel.url else { return }
+            guard let self = self else { return }
+            let arch = efiBinaryArch(url)
+            guard arch == .x64 || arch == .ia32 || arch == .arm64 else {
+                self.notify("文件无效", "选中的不是合法的 EFI 驱动（架构无法识别）。\n请从 OpenCore 官方 RELEASE 包里解压 X64/EFI/OC/Drivers/OpenCanopy.efi，不要用文本编辑器另存或改扩展名。", critical: true)
+                return
+            }
+            self.confirm("安装 OpenCanopy 驱动",
+                         "将把选中的 OpenCanopy.efi（\(arch.display)）写入 \(p.device) 的 EFI/OC/Drivers，并在 config.plist 的 UEFI → Drivers 中启用它。\n\n驱动必须与 OpenCore 同版本、同架构，否则图形菜单不会加载。写入前会自动备份，可在备份列表一键恢复。\n此操作需要管理员密码。",
+                         ok: "安装驱动", danger: true) {
+                self.runBusy("正在安装 OpenCanopy.efi 驱动…", {
+                    var exp = EFIWriteExpectation()
+                    exp.files = ["Drivers/OpenCanopy.efi"]
+                    exp.driver = "OpenCanopy.efi"
+                    return EFIWriteCoordinator.perform(operation: .canopyDriver,
+                                                       device: p.device, mount: p.mountPoint,
+                                                       expectation: exp) {
+                        EFIActions.installCanopyDriver(source: url, device: p.device,
+                                                       mount: p.mountPoint)
+                    }
+                }) { (r: ActionResult) in
+                    if r.ok {
+                        self.notify("驱动已安装", r.message)
+                        self.reloadBackups()
+                    } else {
+                        self.notify("安装失败", r.message, critical: true)
+                    }
+                    self.refreshInspect()
+                    self.root.statusBar.set(r.ok ? "OpenCanopy 驱动已安装" : r.message, busy: false)
+                }
+            }
+        }
+    }
+
     private func applyChime(mode: String, label: String) {
         guard let p = selectedPartition else { return }
         confirm("设置开机音效", "将把 \(p.device) 的 config.plist 中 UEFI → Audio 改为「\(label)」。\n写入前会自动备份 config.plist，可在备份列表一键恢复。", ok: "写入") {
             self.runBusy("正在设置开机音效…", {
-                EFIActions.setBootChime(mode: mode, device: p.device, mount: p.mountPoint)
+                var exp = EFIWriteExpectation()
+                exp.plist["UEFI.Audio.AudioSupport"] = (mode == "off") ? "false" : "true"
+                if mode == "on" { exp.plist["UEFI.Audio.PlayChime"] = "Enabled" }
+                if mode == "auto" { exp.plist["UEFI.Audio.PlayChime"] = "Auto" }
+                return EFIWriteCoordinator.perform(operation: .bootChime,
+                                                   device: p.device, mount: p.mountPoint,
+                                                   expectation: exp) {
+                    EFIActions.setBootChime(mode: mode, device: p.device, mount: p.mountPoint)
+                }
             }) { (r: ActionResult) in
                 if r.ok {
                     self.notify("开机音效已更新", r.message)
@@ -1464,16 +1934,24 @@ final class MainWindowController: NSWindowController, NSTableViewDataSource,
     @objc private func loadCurrentTheme() {
         guard let p = selectedPartition, p.mounted else { return }
         let mount = p.mountPoint, dev = p.device
-        runBusy("正在读取 EFI 上的当前主题…", {
-            Result { try ThemeLibrary.shared.importCurrentTheme(mount: mount,
-                                                                device: dev, name: nil) }
-        }) { (result: Result<Theme, Error>) in
-            switch result {
-            case .success(let t):
-                self.reloadLibrary(selectId: t.id)
-                self.notify("已载入当前 OC 主题", "「\(t.name)」已加入主题库（只读复制，未修改 EFI）。")
-            case .failure(let err):
-                self.notify("读取失败", err.localizedDescription, critical: true)
+        let text = "从 EFI 读取一份只读副本到主题库，方便查看/取用当前 OC 上正在用的图标和背景；不会修改 EFI。\n\n"
+            + "如果你之前已经载入过这块盘（\(dev)）并做过编辑，本次会直接打开你编辑过的那份，不会再新建副本、也不会覆盖你的改动。\n\n"
+            + "注意：这里改的元素只保存在本机主题库，要让它们在开机菜单生效，需要点「应用主题到 EFI」。"
+        confirm("载入当前 OC 主题", text, ok: "读取") {
+            self.runBusy("正在读取 EFI 上的当前主题…", {
+                Result { try ThemeLibrary.shared.importCurrentTheme(mount: mount,
+                                                                    device: dev, name: nil,
+                                                                    reuseExisting: true) }
+            }) { (result: Result<Theme, Error>) in
+                switch result {
+                case .success(let t):
+                    self.reloadLibrary(selectId: t.id)
+                    let reused = (t.raw["fromEfi"] as? [String: Any])?["device"] as? String == dev
+                    self.notify("已载入当前 OC 主题",
+                                "「\(t.name)」已在主题库中\(reused ? "（复用了已有副本，你的编辑已保留）" : "（只读复制，未修改 EFI）")。")
+                case .failure(let err):
+                    self.notify("读取失败", err.localizedDescription, critical: true)
+                }
             }
         }
     }
@@ -1491,8 +1969,8 @@ final class MainWindowController: NSWindowController, NSTableViewDataSource,
         let variant = root.efi.variantField.stringValue.trimmingCharacters(in: .whitespaces)
         var notes: [String] = []
         if let i = try? EFIInspect.inspect(mount: p.mountPoint) {
-            if !i.canopyInConfig || !i.canopyDriverFile {
-                notes.append("⚠️ OpenCanopy.efi 未在 UEFI → Drivers 启用或文件缺失，图形菜单不会加载。")
+            if !i.canopyAdvice.isEmpty {
+                notes.append("⚠️ \(i.canopyAdvice)")
             }
             if !i.imageVariantPresent {
                 notes.append("⚠️ 当前 PickerVariant 指向的目录不存在——这正是文字菜单的原因，本次写入会重建它。")
@@ -1502,24 +1980,61 @@ final class MainWindowController: NSWindowController, NSTableViewDataSource,
         let text = """
         即将把「\(t.name)」写入 \(p.device)（\(p.mountPoint)）的 EFI/OC/Resources。
 
+        写入前会先自动「修复目录」（摊平嵌套结构、重建 manifest 索引、清理失效元素），
+        再用修复后的资源写入，确保 EFI 拿到的是最新、最完整的一份。
         图标会放进 PickerVariant 对应的变体目录，并同步写入 config.plist（反斜杠 UEFI 路径）。
         写入前会自动备份现有 Resources 与 config.plist；如出现问题可在「备份 / 恢复」中精确还原。
         此操作需要 macOS 管理员密码，并会修改引导分区。
         """ + diag
-        confirm("确认写入 EFI", text, ok: "写入主题", danger: true) {
-            self.runBusy("正在写入 EFI（可能需要管理员授权）…", {
-                EFIActions.apply(theme: t, device: p.device, mount: p.mountPoint,
-                                 replace: self.root.efi.replaceChk.state == .on,
-                                 enablePicker: self.root.efi.pickerChk.state == .on,
-                                 variant: variant)
-            }) { (r: ActionResult) in
-                self.reloadBackups()
-                self.refreshInspect()
-                if r.ok {
-                    self.notify("应用成功", r.message + "\n备份编号：" + r.backupId)
-                } else {
-                    self.notify("应用失败", r.message +
-                        (r.backupId.isEmpty ? "" : "\n已保留备份：" + r.backupId), critical: true)
+        confirm("确认写入 EFI", text, ok: "修复并写入", danger: true) {
+            self.runBusy("正在修复目录并写入 EFI（可能需要管理员授权）…", {
+                var report = RepairReport()
+                let enablePicker = self.root.efi.pickerChk.state == .on
+                let replace = self.root.efi.replaceChk.state == .on
+                var exp = EFIWriteExpectation()
+                if enablePicker { exp.plist["Misc.Boot.PickerMode"] = "External" }
+                if !variant.isEmpty {
+                    exp.plist["Misc.Boot.PickerVariant"] =
+                        variant.replacingOccurrences(of: "/", with: "\\")
+                }
+                exp.files = ["Resources"]
+                let result = EFIWriteCoordinator.perform(operation: .applyTheme,
+                                                         device: p.device, mount: p.mountPoint,
+                                                         expectation: exp) {
+                    // Repair first so the apply uses the freshly rebuilt manifest
+                    // and flattened asset tree. Any failure aborts before touching EFI.
+                    do {
+                        report = try repairTheme(t)
+                        ThemeLibrary.shared.reload()
+                        guard let fixed = ThemeLibrary.shared.themes.first(where: { $0.id == t.id }) else {
+                            return .fail("修复后无法重新加载主题，未写入 EFI")
+                        }
+                        return EFIActions.apply(theme: fixed, device: p.device,
+                                                mount: p.mountPoint, replace: replace,
+                                                enablePicker: enablePicker, variant: variant)
+                    } catch {
+                        return .fail("写入 EFI 前修复目录出错，未写入 EFI：\(error.localizedDescription)")
+                    }
+                }
+                return Result<(ActionResult, RepairReport), Error>.success((result, report))
+            }) { (out: Result<(ActionResult, RepairReport), Error>) in
+                switch out {
+                case .failure(let err):
+                    self.notify("修复失败", "写入 EFI 前修复目录出错，未写入 EFI：\n" + err.localizedDescription,
+                                critical: true)
+                    return
+                case .success(let pair):
+                    let (r, report) = pair
+                    self.reloadLibrary(selectId: t.id)
+                    self.reloadBackups()
+                    self.refreshInspect()
+                    let repairLine = report.changed ? "目录修复：\(report.summary)\n\n" : ""
+                    if r.ok {
+                        self.notify("修复并应用成功", repairLine + r.message + "\n备份编号：" + r.backupId)
+                    } else {
+                        self.notify("应用失败", repairLine + r.message +
+                            (r.backupId.isEmpty ? "" : "\n已保留备份：" + r.backupId), critical: true)
+                    }
                 }
             }
         }
@@ -1557,7 +2072,10 @@ final class MainWindowController: NSWindowController, NSTableViewDataSource,
                 ok: "恢复", danger: true) {
             let bid = b.id, dev = p.device, mount = p.mountPoint
             self.runBusy("正在恢复备份…", {
-                EFIActions.restore(backupId: bid, device: dev, mount: mount)
+                EFIWriteCoordinator.perform(operation: .restore,
+                                            device: dev, mount: mount) {
+                    EFIActions.restore(backupId: bid, device: dev, mount: mount)
+                }
             }) { (r: ActionResult) in
                 self.reloadBackups()
                 self.refreshInspect()
@@ -1571,11 +2089,11 @@ final class MainWindowController: NSWindowController, NSTableViewDataSource,
 
     @objc func showHelp() {
         let a = NSAlert()
-        a.messageText = "OC Theme Studio · 原生 Swift 版"
+        a.messageText = "OC Theme Studio · 原生 Swift 版 \(AppUpdater.currentVersion)"
         a.informativeText = """
         1. 导入主题：左侧「＋ 导入主题包」选择 ZIP 或文件夹；也可以直接把 ZIP / 文件夹拖进窗口（或拖到 Dock 的应用图标上）安装。支持 EFI/OC/Resources、多变体 PickerVariant、Windows 反斜杠打包的 ZIP，一次可拖多个。
 
-        2. 主题管理：左栏第二行是「重命名 / 修复目录 / 识别启动项」，第三行是「转 ICNS / 更多」；右键任意主题也会弹出同样的菜单。「－ 删除」只删本机副本。
+        2. 主题管理：左栏第二行是「重命名 / 修复目录 / 识别启动项」，第三行是「转 ICNS / 更多」；右键任意主题也会弹出同样的菜单。「－ 删除」只删本机副本。批量删除：在主题列表里按 ⇧ 连选或 ⌘ 点选（⌘A 全选），第一行按钮会变成「－ 删除 N」，点一下按选区批量移除，主题会移到废纸篓可恢复。
 
         3. 新建主题：点「＋ 新建」，输入名称后可选「标准启动项 / 极简四图标 / 多发行版」等预设，直接生成真实图标与背景，无需再手动拖图标；选「空白主题」则从零开始。
 
@@ -1589,11 +2107,11 @@ final class MainWindowController: NSWindowController, NSTableViewDataSource,
 
         8. 可视化设计：选中主题后点预览区右上「✎ 可视化设计」（或文件菜单 ⌘D）。画布上可随意拖动元素并自动吸附网格 / 居中 / 相邻元素；拖八个白点缩放；双击文字就地编辑、双击图标换图；右键可替换资源、改字体与颜色、加粗、对齐、层级、隐藏、删除；右侧检查器可改字号 / 字体 / 颜色 / 对齐 / 不透明度，并可「替换主题字体文件」（.ttf / .otf / .ttc 直接嵌入主题）。设计坐标保存在 manifest 的 layout 字段，主窗口预览实时同步。
 
-        9. 预览：中间是真实 OpenCanopy Boot Picker 渲染，点击图标可切换选中项。
+        9. 预览：中间是 OpenCanopy Boot Picker 渲染，点击图标可切换选中项。底部「▶ 真实 QEMU 引导」会把当前主题叠加到临时 EFI 副本，用内置 QEMU + OVMF 真实启动 OpenCore；不会写入真机 EFI。QEMU 窗口用方向键选择、Enter 启动、Esc 返回，状态窗可打开日志与临时 EFI 目录。
 
         10. 挂载与应用：右侧选分区 →「挂载」→「应用主题到 EFI」。自动备份 Resources 与 config.plist；「恢复选中备份」先清空再整体还原。
 
-        注意：OpenCanopy 菜单上的真实文字来自 Label 目录的 .lbl / .l2x 位图，编辑器里的显示名用于本软件预览。
+        注意：OpenCanopy 菜单上的真实文字来自 Label 目录的 .lbl / .l2x 位图，编辑器里的显示名用于本软件预览。EFI 写入采用独立状态机：按卷锁定、记录阶段、写后读回验证；异常中断后下次启动会提示检查。
 
         数据位置：~/Library/Application Support/OCThemeStudio
         本应用不依赖 Python、浏览器或本地 HTTP 服务。

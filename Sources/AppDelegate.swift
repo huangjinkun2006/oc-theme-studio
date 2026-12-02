@@ -14,7 +14,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         controller.showWindow(nil)
         NSApp.activate(ignoringOtherApps: true)
         AppDelegate.shared = self
-        // Optional auto boot simulation on launch (set from the sim overlay).
+        showPendingEFIWriteRecoveryIfNeeded()
+        // Optional real QEMU boot preview on launch (set from the QEMU panel).
         if (jsonRead(Paths.state)?["autoBootSim"] as? Bool) == true {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak self] in
                 self?.mainWindow?.openBootSim()
@@ -26,6 +27,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             DispatchQueue.main.async { self.dispatchOpen(files) }
         }
         handleDebugFlags()
+        // 后台预热启动 U 盘识别（diskutil 调用会阻塞主线程，绝不能放 detect() 里）。
+        DispatchQueue.global(qos: .utility).async {
+            BootScanner.refreshUSBDisks()
+            DispatchQueue.main.async {
+                BootScanner.invalidateCache()
+                NotificationCenter.default.post(name: .ocBootEntriesRefreshed, object: nil)
+            }
+        }
         // 启动后静默检查更新（有更新才弹窗）；同时清理上次更新遗留的备份目录
         AppUpdater.cleanupStaleBackup()
         DispatchQueue.main.asyncAfter(deadline: .now() + 3.0) {
@@ -132,6 +141,414 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 }
             }
         }
+        // 批量删除的确认弹窗渲染验证：选中若干行后真的调起「－ 删除」。
+        if let ci = args.firstIndex(of: "--multiselectconfirm"), ci + 1 < args.count {
+            let rows = args[ci + 1].split(separator: ",").compactMap { Int($0) }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.6) { [weak self] in
+                guard let self = self, let w = self.mainWindow, let win = w.window else { return }
+                w.debugSelectRows(rows)
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) {
+                    w.removeSelectedTheme()
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) {
+                        guard let sheet = win.attachedSheet, let scv = sheet.contentView else {
+                            NSApp.terminate(nil); return
+                        }
+                        sheet.displayIfNeeded()
+                        scv.layoutSubtreeIfNeeded()
+                        self.dump(scv, to: base + "_confirm.txt")
+                        self.snapshot(scv, to: base + "_confirm.png")
+                        NSApp.terminate(nil)
+                    }
+                }
+            }
+        }
+        // 批量删除验证：--multiselect 0,1,2 只选中并快照；--batchdelete 名字1,名字2 真删。
+        if let mi = args.firstIndex(of: "--multiselect"), mi + 1 < args.count {
+            let rows = args[mi + 1].split(separator: ",").compactMap { Int($0) }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.6) { [weak self] in
+                guard let self = self, let w = self.mainWindow, let win = w.window,
+                      let cv = win.contentView else { return }
+                w.debugSelectRows(rows)
+                DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) {
+                    win.displayIfNeeded()
+                    cv.layoutSubtreeIfNeeded()
+                    self.dump(cv, to: base + "_multiselect.txt")
+                    self.snapshot(cv, to: base + "_multiselect.png")
+                    NSApp.terminate(nil)
+                }
+            }
+        }
+        if let bi = args.firstIndex(of: "--batchdelete"), bi + 1 < args.count {
+            let names = args[bi + 1].split(separator: ",").map(String.init)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.6) { [weak self] in
+                guard let self = self, let w = self.mainWindow, let win = w.window,
+                      let cv = win.contentView else { return }
+                let removed = w.debugBatchRemove(names)
+                var report = "batch delete\nrequested=\(names.joined(separator: ","))\n"
+                report += "removed=\(removed.joined(separator: ","))\n"
+                report += "remaining=\(ThemeLibrary.shared.themes.count)\n"
+                try? report.write(toFile: base + "_batchdelete.txt",
+                                  atomically: true, encoding: .utf8)
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) {
+                    win.displayIfNeeded()
+                    cv.layoutSubtreeIfNeeded()
+                    self.snapshot(cv, to: base + "_batchdelete.png")
+                    NSApp.terminate(nil)
+                }
+            }
+        }
+        // 侧边栏批量删除弹窗：--batchsheet [勾选索引] [搜索词]
+        // 例：--batchsheet 0,1 → 勾选前两行后快照；--batchsheet 0 测试 → 过滤后勾第 0 行。
+        if let si = args.firstIndex(of: "--batchsheet") {
+            let rest = Array(args[(si + 1)...])
+            let idxArg = rest.first.flatMap { $0.hasPrefix("-") ? nil : $0 } ?? ""
+            let queryArg = rest.count > 1 ? rest[1] : ""
+            let idx = idxArg.split(separator: ",").compactMap { Int($0) }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.8) { [weak self] in
+                guard let self = self, let w = self.mainWindow, let win = w.window else { return }
+                w.openBatchDelete()
+                DispatchQueue.main.asyncAfter(deadline: .now() + 1.4) {
+                    var report = "batch sheet\nopened=\(win.attachedSheet != nil)\n"
+                    if let info = w.debugBatchSheet(check: idx, query: queryArg) {
+                        report += info + "\n"
+                    } else {
+                        report += "state=unavailable\n"
+                    }
+                    try? report.write(toFile: base + "_batchsheet_report.txt",
+                                      atomically: true, encoding: .utf8)
+                    if let sheet = win.attachedSheet, let scv = sheet.contentView {
+                        sheet.displayIfNeeded()
+                        scv.layoutSubtreeIfNeeded()
+                        self.dump(scv, to: base + "_batchsheet.txt")
+                        self.snapshot(scv, to: base + "_batchsheet.png")
+                        // sheet 未收起时 NSApp.terminate 会被挡住，先收再退。
+                        win.endSheet(sheet)
+                    }
+                    NSApp.terminate(nil)
+                }
+            }
+        }
+        // QEMU 准备阶段验证：--qemuprepare [主题名片段]
+        // 只做 prepare（复制基底 + 写主题资源 + 补分类图标），不启动虚拟机。
+        if let qi = args.firstIndex(of: "--qemuprepare") {
+            let want = qi + 1 < args.count && !args[qi + 1].hasPrefix("--") ? args[qi + 1] : ""
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.6) {
+                var report = "qemu prepare\n"
+                let pool = ThemeLibrary.shared.themes
+                let t = (want.isEmpty ? nil : pool.first { $0.name.contains(want) }) ?? pool.first
+                guard let t = t else {
+                    try? "no theme\n".write(toFile: base + "_qemuprepare.txt",
+                                             atomically: true, encoding: .utf8)
+                    NSApp.terminate(nil); return
+                }
+                report += "theme=\(t.name)\n"
+                do {
+                    let p = try QEMUBootSession.prepare(theme: t)
+                    let img = p.workDir
+                        .appendingPathComponent("EFI/OC/Resources/Image/Custom/OCThemeStudio")
+                    let names = ((try? FileManager.default.contentsOfDirectory(atPath: img.path)) ?? [])
+                        .filter { $0.hasSuffix(".icns") }.sorted()
+                    report += "variant=\(p.variant)\n"
+                    report += "icnsCount=\(names.count)\n"
+                    let need = ["ExtTool.icns", "ExtResetNVRAM.icns",
+                                "OpticalDrive.icns", "Other.icns"]
+                    for n in need {
+                        report += "\(n)=\(names.contains(n) ? "OK" : "MISSING")\n"
+                    }
+                    report += "imageDir=\(img.path)\n"
+                } catch {
+                    report += "error=\(error.localizedDescription)\n"
+                }
+                try? report.write(toFile: base + "_qemuprepare.txt",
+                                  atomically: true, encoding: .utf8)
+                NSApp.terminate(nil)
+            }
+        }
+        // 商店三个子窗口的布局验证：--storewindows
+        // 登录 / 注册 / 编辑资料 / 上传新版本 四个形态各出一张快照，
+        // 用来确认表单没有上下颠倒、按钮没被挤出可视区。
+        if args.contains("--storewindows") {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.4) { [weak self] in
+                var report = "store windows\n"
+                let store = StoreWindowController()
+                store.showWindow(nil)
+                store.openAccount()
+                if let acc = store.debugAccountController(),
+                   let w = acc.window, let cv = w.contentView {
+                    w.displayIfNeeded()
+                    cv.layoutSubtreeIfNeeded()
+                    report += "login size=\(Int(cv.bounds.width))x\(Int(cv.bounds.height))\n"
+                    self?.dump(cv, to: base + "_acct_login.txt")
+                    self?.snapshot(cv, to: base + "_acct_login.png")
+                    acc.debugMode(register: true)
+                    cv.layoutSubtreeIfNeeded()
+                    report += "register ok\n"
+                    self?.dump(cv, to: base + "_acct_register.txt")
+                    self?.snapshot(cv, to: base + "_acct_register.png")
+                } else {
+                    report += "account=nil\n"
+                }
+                let edit = StoreProfileEditWindowController()
+                edit.showWindow(nil)
+                if let w = edit.window, let cv = w.contentView {
+                    w.displayIfNeeded()
+                    cv.layoutSubtreeIfNeeded()
+                    report += "profileEdit size=\(Int(cv.bounds.width))x\(Int(cv.bounds.height))\n"
+                    self?.dump(cv, to: base + "_profileedit.txt")
+                    self?.snapshot(cv, to: base + "_profileedit.png")
+                }
+                let dummy = StoreTheme(id: "t_layout", name: "布局验证主题", author: "调试",
+                                       authorLogin: "ocdebug01", authorAvatar: nil,
+                                       description: "布局验证", version: "1.0", tags: [],
+                                       category: "theme", categoryLabel: "完整主题",
+                                       thumbnail: nil, download: nil, sizeText: "1 MB",
+                                       updated: nil, downloads: 0, commentCount: 0,
+                                       previews: nil, cover: nil, versions: nil,
+                                       latestVersion: "1.0", versionCount: 1)
+                let vu = StoreVersionUploadWindowController(theme: dummy)
+                vu.showWindow(nil)
+                if let w = vu.window, let cv = w.contentView {
+                    w.displayIfNeeded()
+                    cv.layoutSubtreeIfNeeded()
+                    report += "versionUpload size=\(Int(cv.bounds.width))x\(Int(cv.bounds.height))\n"
+                    self?.dump(cv, to: base + "_versionupload.txt")
+                    self?.snapshot(cv, to: base + "_versionupload.png")
+                }
+                // 上传主题面板：用主题库真实壁纸预填，验证卡片分组 + 缩略图网格
+                let up = StoreUploadWindowController()
+                let fm = FileManager.default
+                func images(in dir: URL?) -> [URL] {
+                    guard let dir else { return [] }
+                    return ((try? fm.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil)) ?? [])
+                        .filter { ["png", "jpg", "jpeg"].contains($0.pathExtension.lowercased()) }
+                }
+                // 用户可能清空了主题库，回退到 app bundle 里的预设主题壁纸。
+                var samples = images(in: Paths.themes)
+                if samples.isEmpty {
+                    let presets = Paths.bundledThemes.flatMap {
+                        try? fm.contentsOfDirectory(at: $0, includingPropertiesForKeys: nil)
+                    } ?? []
+                    for t in presets where fm.fileExists(atPath: t.path) {
+                        samples += images(in: t)
+                    }
+                }
+                up.applyPrefill(name: "布局验证主题", description: "这是一段用于验证描述框换行的示例文本。\n第二行内容。",
+                                package: samples.first, previews: Array(samples.prefix(5)))
+                up.showWindow(nil)
+                // 缩略图是后台 CGImageSource 解码，延迟再截图才能看到真实壁纸。
+                DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { [weak self] in
+                    guard let self = self, let w = up.window, let cv = w.contentView else {
+                        try? report.write(toFile: base + "_storewindows.txt",
+                                          atomically: true, encoding: .utf8)
+                        NSApp.terminate(nil); exit(0)
+                    }
+                    w.displayIfNeeded()
+                    cv.layoutSubtreeIfNeeded()
+                    report += "upload size=\(Int(cv.bounds.width))x\(Int(cv.bounds.height)) samples=\(samples.count)\n"
+                    self.dump(cv, to: base + "_uploadsheet.txt")
+                    self.snapshot(cv, to: base + "_uploadsheet.png")
+                    try? report.write(toFile: base + "_storewindows.txt",
+                                      atomically: true, encoding: .utf8)
+                    NSApp.terminate(nil)
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 2.0) { exit(0) }
+                }
+                return
+            }
+        }
+        // 商店账号登录实测：--storelogin <用户名> <密码>
+        // 走真实 UI 路径：开商店窗口 → 调起登录窗 → 填表 → 点「登录」→ 记录结果，
+        // 用来区分「窗口没弹出来 / 请求没发出 / 服务端拒绝 / 成功」四种情况。
+        if let li = args.firstIndex(of: "--storelogin"), li + 2 < args.count {
+            let user = args[li + 1], pass = args[li + 2]
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.4) { [weak self] in
+                var report = "store login\n"
+                report += "baseURL=\(StoreClient.baseURL?.absoluteString ?? "nil")\n"
+                report += "tokenBefore=\(StoreClient.userToken.count)\n"
+                let store = StoreWindowController()
+                store.showWindow(nil)
+                store.openAccount()
+                guard let acc = store.debugAccountController(), let win = acc.window else {
+                    report += "accountWindow=nil\n"
+                    try? report.write(toFile: base + "_storelogin.txt",
+                                      atomically: true, encoding: .utf8)
+                    NSApp.terminate(nil)
+                    return
+                }
+                win.displayIfNeeded()
+                win.contentView?.layoutSubtreeIfNeeded()
+                report += "windowVisible=\(win.isVisible)\n"
+                report += "windowKey=\(win.isKeyWindow)\n"
+                report += "windowSize=\(Int(win.frame.width))x\(Int(win.frame.height))\n"
+                report += "submitEnabled=\(acc.debugSubmitEnabled)\n"
+                if let cv = win.contentView {
+                    self?.dump(cv, to: base + "_storelogin_before.txt")
+                    self?.snapshot(cv, to: base + "_storelogin_before.png")
+                }
+                acc.debugFill(user: user, pass: pass)
+                var ticks = 0
+                func finish() {
+                    var out = report
+                    out += "busy=\(acc.debugBusy)\n"
+                    out += "msg=\(acc.debugMsg)\n"
+                    out += "tokenLen=\(StoreClient.userToken.count)\n"
+                    out += "displayName=\(StoreClient.currentUser?.displayName ?? "nil")\n"
+                    out += "loginName=\(StoreClient.currentUser?.loginName ?? "nil")\n"
+                    out += "isAdmin=\(String(describing: StoreClient.currentUser?.isAdmin))\n"
+                    out += "windowVisibleAfter=\(win.isVisible)\n"
+                    try? out.write(toFile: base + "_storelogin.txt",
+                                   atomically: true, encoding: .utf8)
+                    if let cv = win.contentView {
+                        cv.layoutSubtreeIfNeeded()
+                        self?.dump(cv, to: base + "_storelogin_after.txt")
+                        self?.snapshot(cv, to: base + "_storelogin_after.png")
+                    }
+                    StoreClient.logout()   // 别把调试账号的 token 留在本机
+                    NSApp.terminate(nil)
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 2.0) { exit(0) }
+                }
+                func poll() {
+                    ticks += 1
+                    if !acc.debugBusy || ticks > 80 { finish(); return }
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { poll() }
+                }
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { poll() }
+            }
+        }
+        // 内嵌功能面板的确定性验证：打开指定面板 → 快照 → 返回主界面 → 再快照。
+        if let pi = args.firstIndex(of: "--panel"), pi + 1 < args.count {
+            let which = args[pi + 1]
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.8) { [weak self] in
+                guard let self = self, let w = self.mainWindow, let win = w.window,
+                      let cv = win.contentView else { return }
+                switch which {
+                case "store": w.openStore()
+                case "assets": w.openAssetLibrary()
+                case "ai": w.openAIThemeGenerator()
+                case "qemu": w.openBootSim()
+                default: break
+                }
+                DispatchQueue.main.asyncAfter(deadline: .now() + 2.4) {
+                    win.displayIfNeeded()
+                    cv.layoutSubtreeIfNeeded()
+                    self.dump(cv, to: base + "_panel_" + which + ".txt")
+                    self.snapshot(cv, to: base + "_panel_" + which + ".png")
+                    w.backToMain()
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) {
+                        cv.layoutSubtreeIfNeeded()
+                        self.snapshot(cv, to: base + "_panel_back.png")
+                        NSApp.terminate(nil)
+                    }
+                }
+            }
+        }
+        if args.contains("--bootentries") {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.4) { [weak self] in
+                if let row = row { self?.mainWindow?.debugSelect(row) }
+                self?.mainWindow?.debugOpenEditor()
+                DispatchQueue.main.asyncAfter(deadline: .now() + 1.4) {
+                    self?.mainWindow?.debugOpenBootEntries()
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) {
+                        guard let w = NSApp.windows.first(where: {
+                            $0.title.hasPrefix("编辑启动项")
+                        }) else { return }
+                        w.makeKeyAndOrderFront(nil)
+                        w.displayIfNeeded()
+                        guard let cv = w.contentView else { return }
+                        cv.layoutSubtreeIfNeeded()
+                        self?.dump(cv, to: base + "_bootentries.txt")
+                        self?.snapshot(cv, to: base + "_bootentries.png")
+                        // 顺带快照「更换 Logo」选取面板（嵌套 sheet）
+                        self?.mainWindow?.debugOpenLogoPicker(row: 0)
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) {
+                            guard let pw = NSApp.windows.first(where: {
+                                $0.title.hasPrefix("更换 Logo")
+                            }) else { return }
+                            pw.displayIfNeeded()
+                            guard let pcv = pw.contentView else { return }
+                            pcv.layoutSubtreeIfNeeded()
+                            self?.dump(pcv, to: base + "_bootlogo.txt")
+                            self?.snapshot(pcv, to: base + "_bootlogo.png")
+                        }
+                    }
+                }
+            }
+        }
+        if args.contains("--boottest") {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) {
+                var report = "bootEntries model test\n"
+                guard let t = ThemeLibrary.shared.themes.first else {
+                    report += "ERR no themes\n"
+                    try? report.write(toFile: base + "_boottest.txt",
+                                      atomically: true, encoding: .utf8)
+                    return
+                }
+                let fm = FileManager.default
+                let tmp = fm.temporaryDirectory
+                    .appendingPathComponent("oc_boottest_\(UUID().uuidString)", isDirectory: true)
+                defer { try? fm.removeItem(at: tmp) }
+                do {
+                    try fm.copyItem(at: t.dir, to: tmp)
+                    report += "theme=\(t.name) icons=\(t.icons.count) "
+                        + "defaultEntries=\(t.bootEntries.count)\n"
+                    for e in t.bootEntries {
+                        report += "  entry [\(e.name)] label=\(e.label) path=\(e.path)\n"
+                    }
+                    guard let stems = Theme(dir: tmp)?.icons.map(\.name), !stems.isEmpty else {
+                        report += "ERR no icon stems\n"
+                        throw AppError.message("no stems")
+                    }
+                    try setThemeBootEntryName(tmp, index: 0, name: "测试启动项甲")
+                    let n1 = Theme(dir: tmp)?.bootEntries.first
+                    report += "after rename: [\(n1?.name ?? "?")] label=\(n1?.label ?? "?")\n"
+                    try setThemeBootEntryLogo(tmp, index: 0, stem: stems[stems.count - 1])
+                    let n2 = Theme(dir: tmp)?.bootEntries.first
+                    report += "after logo=\(stems[stems.count - 1]): path=\(n2?.path ?? "?") "
+                        + "label=\(n2?.label ?? "?")\n"
+                    let before = Theme(dir: tmp)?.bootEntries.count ?? -1
+                    try addThemeBootEntry(tmp, stem: stems[0])
+                    let afterAdd = Theme(dir: tmp)?.bootEntries.count ?? -1
+                    try removeThemeBootEntry(tmp, index: afterAdd - 1)
+                    let afterDel = Theme(dir: tmp)?.bootEntries.count ?? -1
+                    report += "add/remove: \(before) -> \(afterAdd) -> \(afterDel)\n"
+                    try resetThemeBootEntries(tmp)
+                    let n3 = Theme(dir: tmp)?.bootEntries.count ?? -1
+                    report += "after reset: \(n3) entries (期望 \(t.bootEntries.count))\n"
+                    report += n3 == t.bootEntries.count ? "PASS\n" : "FAIL reset\n"
+                } catch {
+                    report += "ERR \(error.localizedDescription)\n"
+                }
+                try? report.write(toFile: base + "_boottest.txt",
+                                  atomically: true, encoding: .utf8)
+                print(report)
+            }
+        }
+        if args.contains("--bootwrite") {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) {
+                var report = "boot name write (.contentDetails) test\n"
+                let themes = ThemeLibrary.shared.themes
+                guard !themes.isEmpty else {
+                    report += "ERR no themes\n"
+                    try? report.write(toFile: base + "_bootwrite.txt",
+                                      atomically: true, encoding: .utf8)
+                    return
+                }
+                let t = (row != nil && row! < themes.count) ? themes[row!] : themes[0]
+                report += "theme=\(t.name)\n"
+                let plan = planBootNameWrites(themeDir: t.dir)
+                report += "plan items=\(plan.items.count) skips=\(plan.skips.count) nonASCII=\(plan.nonASCII)\n"
+                for it in plan.items {
+                    report += "  WRITE [\(it.name)] scanESP=\(it.scanESP)\n"
+                    for d in it.dirs { report += "    dir \(d)\n" }
+                }
+                for s in plan.skips { report += "  SKIP \(s)\n" }
+                let r = executeBootNameWrites(plan)
+                report += "execute ok=\(r.ok)\n\(r.message)\n"
+                report += r.ok ? "PASS\n" : "FAIL\n"
+                try? report.write(toFile: base + "_bootwrite.txt",
+                                  atomically: true, encoding: .utf8)
+                print(report)
+            }
+        }
         if args.contains("--design") {
             DispatchQueue.main.asyncAfter(deadline: .now() + 1.4) { [weak self] in
                 if let row = row { self?.mainWindow?.debugSelect(row) }
@@ -150,20 +567,78 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
         }
         if args.contains("--bootscan") {
-            DispatchQueue.main.asyncAfter(deadline: .now() + 1.4) { [weak self] in
-                if let row = row { self?.mainWindow?.debugSelect(row) }
-                self?.mainWindow?.debugOpenBootScan()
-                DispatchQueue.main.asyncAfter(deadline: .now() + 2.2) {
-                    guard let w = NSApp.windows.first(where: {
-                        $0.title.hasPrefix("识别系统启动项")
-                    }) else { return }
-                    w.makeKeyAndOrderFront(nil)
-                    w.displayIfNeeded()
-                    guard let cv = w.contentView else { return }
-                    cv.layoutSubtreeIfNeeded()
-                    self?.dump(cv, to: base + "_bootscan.txt")
-                    self?.snapshot(cv, to: base + "_bootscan.png")
+            // debug 模式：后台预热 U 盘检测（diskutil 会阻塞，不能在 main 上跑），
+            // 完成后再开识别窗口，确保快照包含 U 盘启动项。
+            DispatchQueue.global(qos: .utility).async {
+                BootScanner.refreshUSBDisks()
+                BootScanner.invalidateCache()
+                DispatchQueue.main.async {
+                    if let row = row { self.mainWindow?.debugSelect(row) }
+                    self.mainWindow?.debugOpenBootScan()
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 1.6) {
+                        guard let w = NSApp.windows.first(where: {
+                            $0.title.hasPrefix("识别系统启动项")
+                        }) else { return }
+                        w.makeKeyAndOrderFront(nil)
+                        w.displayIfNeeded()
+                        guard let cv = w.contentView else { return }
+                        cv.layoutSubtreeIfNeeded()
+                        self.dump(cv, to: base + "_bootscan.txt")
+                        self.snapshot(cv, to: base + "_bootscan.png")
+                    }
                 }
+            }
+        }
+        if args.contains("--applytest") {
+            // debug：在 dry-run 下走真实 apply 流程，报告哪些资源被降采样/丢弃。
+            DispatchQueue.global(qos: .utility).async {
+                var report = "apply test (dry-run)\n"
+                let themes = ThemeLibrary.shared.themes
+                guard let t = themes.first(where: {
+                    $0.name.localizedCaseInsensitiveContains("GTA")
+                }) ?? themes.first else {
+                    report += "ERR no themes\n"
+                    try? report.write(toFile: base + "_applytest.txt",
+                                      atomically: true, encoding: .utf8)
+                    return
+                }
+                let efiDev = EFIScanResult.scan().best?.device ?? "disk1s1"
+                report += "theme=\(t.name) efi=\(efiDev)\n"
+                for name in ["Apple", "Windows", "HardDrive", "Tool", "Shell",
+                             "Bootloader", "Background"] {
+                    guard let u = t.url(name + ".icns") else {
+                        report += "  \(name): missing in theme\n"; continue
+                    }
+                    let before = ResourceValidator.validate(u, role: .image)
+                    report += "  \(name): before=\(before.ok ? "OK" : before.reason)"
+                    if !before.ok {
+                        let tmp = Paths.scratch.appendingPathComponent(
+                            "applytest_\(name)_\(UUID().uuidString.prefix(6)).icns")
+                        if (try? ICNSConverter.convert(source: u, to: tmp,
+                                                       spec: .icon, fit: .contain)) != nil {
+                            let after = ResourceValidator.validate(tmp, role: .image)
+                            report += " -> resized=\(after.ok ? "OK" : after.reason)"
+                        } else { report += " -> resize FAILED" }
+                    }
+                    report += "\n"
+                }
+                try? report.write(toFile: base + "_applytest.txt",
+                                  atomically: true, encoding: .utf8)
+                print(report)
+            }
+        }
+        if args.contains("--scanhidden") {
+            // debug：后台扫描未挂载 EFI 分区（runRoot 会弹授权，不能在 main 跑）。
+            DispatchQueue.global(qos: .utility).async {
+                let r = scanHiddenBootLoaders()
+                var report = "scan hidden EFI loaders\nok=\(r.ok)\n"
+                for l in r.loaders {
+                    report += "  \(l.device) \(l.relPath)\n"
+                }
+                report += "raw:\n\(r.message)\n"
+                try? report.write(toFile: base + "_scanhidden.txt",
+                                  atomically: true, encoding: .utf8)
+                print(report)
             }
         }
         if args.contains("--repair") {
@@ -251,6 +726,137 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 }
             }
         }
+        // AI 生成主题的素材格式验证：--aibuild
+        // 直接构建一个 AI 主题，列出落盘文件，并用 ResourceValidator 校验
+        // Background/Selected/Cursor/Dot/BtnFocus 是否为合规 ICNS。
+        if args.contains("--aibuild") {
+            var report = "ai build\n"
+            do {
+                let id = try AIThemeBuilder.build(AIThemeDesign())
+                report += "theme=\(id)\n"
+                let dir = Paths.themes.appendingPathComponent(id, isDirectory: true)
+                let files = (try? FileManager.default.contentsOfDirectory(at: dir,
+                             includingPropertiesForKeys: nil)) ?? []
+                report += "png=\(files.filter { $0.pathExtension.lowercased() == "png" }.count)\n"
+                report += "icns=\(files.filter { $0.pathExtension.lowercased() == "icns" }.count)\n"
+                var invalid = 0
+                for item in AIThemeRenderer.iconFiles(AIThemeDesign()) {
+                    let stem = (item.file as NSString).deletingPathExtension
+                    let u = dir.appendingPathComponent(stem + ".icns")
+                    let v = ResourceValidator.validate(u, role: .image)
+                    if !v.ok { invalid += 1 }
+                    report += "\(stem): exists=\(FileManager.default.fileExists(atPath: u.path))"
+                        + " valid=\(v.ok) \(v.reason)\n"
+                }
+                report += "invalidIcons=\(invalid)\n"
+                let labels = files.filter { $0.pathExtension == "lbl" }.map(\.lastPathComponent).sorted()
+                report += "labels=\(labels.joined(separator: ","))\n"
+            } catch {
+                report += "ERROR=\(error.localizedDescription)\n"
+            }
+            try? report.write(toFile: base + "_aibuild.txt", atomically: true, encoding: .utf8)
+            exit(0)
+        }
+        // 上传背景适配验证：--aibgtest <图片路径>
+        // 提取配色 -> 应用到一个设计 -> 写出壁纸 PNG 与配色报告。
+        if let bi = args.firstIndex(of: "--aibgtest"), bi + 1 < args.count {
+            let imgPath = args[bi + 1]
+            var report = "ai bg test\nimage=\(imgPath)\n"
+            if let pal = AIPaletteExtractor.extract(from: URL(fileURLWithPath: imgPath)) {
+                report += "palette=\(pal.base.joined(separator: ","))\n"
+                report += "accent=\(pal.accent) glow=\(pal.glow)\n"
+                report += "meanLuma=\(String(format: "%.3f", pal.meanLuma))\n"
+                var d = AIThemeDesign()
+                d.customBackgroundURL = imgPath
+                d.palette = pal.base; d.accent = pal.accent; d.glow = pal.glow
+                if let wall = AIThemeRenderer.wallpaper(d) {
+                    try? wall.write(to: URL(fileURLWithPath: base + "_aibg_wallpaper.png"), options: .atomic)
+                    report += "wallpaperBytes=\(wall.count)\n"
+                }
+                if let prev = AIThemeRenderer.preview(d) {
+                    let rep = NSBitmapImageRep(data: prev.tiffRepresentation ?? Data())
+                    if let png = rep?.representation(using: .png, properties: [:]) {
+                        try? png.write(to: URL(fileURLWithPath: base + "_aibg_preview.png"), options: .atomic)
+                        report += "previewBytes=\(png.count)\n"
+                    }
+                }
+            } else {
+                report += "ERROR=extract failed\n"
+            }
+            try? report.write(toFile: base + "_aibgtest.txt", atomically: true, encoding: .utf8)
+            exit(0)
+        }
+        // Magpie 模型读取验证：--magpiemodels
+        // 直接访问本机 Magpie 网关的 /v1/models，验证预设地址与解析逻辑。
+        if args.contains("--magpiemodels") {
+            var s = AISettings()
+            s.baseURL = "http://127.0.0.1:3425/v1"
+            s.model = "copilot/auto"
+            var report = "magpie models\nbase=\(s.baseURL)\n"
+            let sem = DispatchSemaphore(value: 0)
+            AIThemeEngine.fetchModels(settings: s) { result in
+                switch result {
+                case .success(let ids):
+                    report += "count=\(ids.count)\n"
+                    report += "first=\(ids.prefix(8).joined(separator: ","))\n"
+                    report += "hasDefault=\(ids.contains("copilot/auto"))\n"
+                case .failure(let e):
+                    report += "ERROR=\(e.localizedDescription)\n"
+                }
+                sem.signal()
+            }
+            if sem.wait(timeout: .now() + 20) == .timedOut {
+                report += "ERROR=timeout\n"
+            }
+            try? report.write(toFile: base + "_magpiemodels.txt", atomically: true, encoding: .utf8)
+            exit(0)
+        }
+        // 模型连通性验证：--magpietest [模型名]
+        // 走设置面板「测试模型」按钮背后的同一段 AIThemeEngine.testModel。
+        if args.contains("--magpietest") {
+            var s = AISettings()
+            s.baseURL = "http://127.0.0.1:3425/v1"
+            s.model = "copilot/auto"
+            if let ti = args.firstIndex(of: "--magpietest"), ti + 1 < args.count,
+               !args[ti + 1].hasPrefix("--") {
+                s.model = args[ti + 1]
+            }
+            var report = "magpie model test\nbase=\(s.baseURL)\nmodel=\(s.model)\n"
+            let sem = DispatchSemaphore(value: 0)
+            AIThemeEngine.testModel(settings: s) { result in
+                switch result {
+                case .success(let preview):
+                    report += "RESULT=success\npreview=\(preview)\n"
+                case .failure(let e):
+                    report += "RESULT=failure\nERROR=\(e.localizedDescription)\n"
+                }
+                sem.signal()
+            }
+            if sem.wait(timeout: .now() + 30) == .timedOut {
+                report += "RESULT=timeout\n"
+            }
+            try? report.write(toFile: base + "_magpietest.txt", atomically: true, encoding: .utf8)
+            exit(0)
+        }
+        // 大模型设置面板布局验证：--aisettings
+        if args.contains("--aisettings") {
+            var s = AISettings()
+            s.enabled = true
+            s.baseURL = "http://127.0.0.1:3425/v1"
+            s.model = "copilot/auto"
+            let panel = AISettingsPanel(frame: NSRect(x: 0, y: 0, width: 400, height: 238))
+            panel.configure(s)
+            let host = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 400, height: 238),
+                                styleMask: [.titled], backing: .buffered, defer: false)
+            host.contentView = panel
+            host.displayIfNeeded()
+            // Let the automatic /models request finish before snapshotting.
+            RunLoop.main.run(until: Date().addingTimeInterval(2.0))
+            panel.layoutSubtreeIfNeeded()
+            dump(panel, to: base + "_aisettings.txt")
+            snapshot(panel, to: base + "_aisettings.png")
+            exit(0)
+        }
         DispatchQueue.main.asyncAfter(deadline: .now() + 7) { [weak self] in
             guard let self = self, let w = self.mainWindow?.window else { return }
             NSApp.activate(ignoringOtherApps: true)
@@ -302,6 +908,38 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
+
+    /// If the app was killed or crashed during an EFI write, tell the user
+    /// before offering more write actions. The state file is a诊断记录 only —
+    /// actual rollback points remain on the EFI volume and in the backup list.
+    private func showPendingEFIWriteRecoveryIfNeeded() {
+        let pending = EFIWriteCoordinator.pendingRecoveries()
+        guard !pending.isEmpty else { return }
+        let detail = pending.prefix(3).map { s in
+            "• \(s.operation.label) · \(s.phase.rawValue) · \(s.updatedAt)\n  \(s.device) \(s.mountPoint)"
+        }.joined(separator: "\n")
+        let a = NSAlert()
+        a.messageText = "检测到未完成的 EFI 写入"
+        a.informativeText = "上次写入没有走到读回验证，无法确认 EFI 当前状态。请先用备份列表检查 / 恢复，再继续写入。\n\n"
+            + detail + (pending.count > 3 ? "\n\n还有 \(pending.count - 3) 条记录" : "")
+        a.alertStyle = .warning
+        a.addButton(withTitle: "知道了")
+        a.addButton(withTitle: "打开状态目录")
+        a.addButton(withTitle: "我已检查，清除提示")
+
+        func handle(_ r: NSApplication.ModalResponse) {
+            if r == .alertSecondButtonReturn {
+                NSWorkspace.shared.open(Paths.efiOps)
+            } else if r == .alertThirdButtonReturn {
+                EFIWriteCoordinator.clearAllPending()
+            }
+        }
+        if let w = mainWindow?.window {
+            a.beginSheetModal(for: w, completionHandler: handle)
+        } else {
+            handle(a.runModal())
+        }
+    }
 
     // MARK: - 应用内更新
 
@@ -373,8 +1011,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         toolsItem.submenu = toolsMenu
         toolsMenu.addItem(NSMenuItem(title: "AI 一键生成主题…", action: #selector(openAIThemeMenu(_:)), keyEquivalent: "g"))
         toolsMenu.addItem(NSMenuItem(title: "图标 / 壁纸素材库…", action: #selector(openAssetLibraryMenu(_:)), keyEquivalent: "k"))
-        toolsMenu.addItem(NSMenuItem(title: "模拟引导启动…", action: #selector(openBootSimMenu(_:)), keyEquivalent: ""))
+        toolsMenu.addItem(NSMenuItem(title: "真实 QEMU 引导…", action: #selector(openBootSimMenu(_:)), keyEquivalent: ""))
         toolsMenu.addItem(NSMenuItem(title: "主题商店…", action: #selector(openStoreMenu(_:)), keyEquivalent: ""))
+        toolsMenu.addItem(NSMenuItem.separator())
+        toolsMenu.addItem(NSMenuItem(title: "批量删除主题…", action: #selector(openBatchDeleteMenu(_:)), keyEquivalent: ""))
 
         let helpItem = NSMenuItem()
         menu.addItem(helpItem)
@@ -411,6 +1051,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     @objc func convertImage(_ sender: Any?) { mainWindow?.openICNSConverter() }
     @objc func openBootSimMenu(_ sender: Any?) { mainWindow?.openBootSim() }
     @objc func openStoreMenu(_ sender: Any?) { mainWindow?.openStore() }
+    @objc func openBatchDeleteMenu(_ sender: Any?) { mainWindow?.openBatchDelete() }
     @objc func openAssetLibraryMenu(_ sender: Any?) { mainWindow?.openAssetLibrary() }
     @objc func openAIThemeMenu(_ sender: Any?) { mainWindow?.openAIThemeGenerator() }
 

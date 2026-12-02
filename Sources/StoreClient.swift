@@ -156,10 +156,13 @@ final class StoreClient {
     }
 
     static func saveBaseURL(_ s: String) {
+        let before = storeOrigin
         var obj = jsonRead(Paths.state) ?? [:]
         let v = s.trimmingCharacters(in: .whitespaces)
         if v.isEmpty { obj.removeValue(forKey: "storeURL") } else { obj["storeURL"] = v }
         try? jsonWrite(obj, to: Paths.state)
+        // P1-04: a token is only valid for the server that issued it.
+        if !before.isEmpty, before != storeOrigin { clearStoredSession() }
     }
 
     // MARK: Offline catalog
@@ -358,7 +361,11 @@ final class StoreClient {
         var previews: [URL]      // preview images
     }
 
+    /// multipart 上传的写进度回调（0...1）。URLSession 只在自定义 delegate 下
+    /// 才会回调 didSendBodyData；用 shared session 拿不到进度，所以这里按需
+    /// 建一个带 delegate 的 session。progress 回调切回主线程。
     static func upload(_ spec: UploadSpec,
+                       progress: ((Double) -> Void)? = nil,
                        completion: @escaping (Result<StoreTheme, Error>) -> Void) {
         guard let base = baseURL else {
             completion(.failure(StoreError.message("未配置主题商店服务器地址，无法上传。")))
@@ -408,7 +415,7 @@ final class StoreClient {
         body.append("--\(boundary)--\r\n".data(using: .utf8)!)
         req.httpBody = body
 
-        URLSession.shared.dataTask(with: req) { data, _, _ in
+        let handleResult: (Data?, URLResponse?, Error?) -> Void = { data, _, _ in
             guard let data = data,
                   let d = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
                   let t = decode(d) else {
@@ -416,8 +423,30 @@ final class StoreClient {
                 completion(.failure(StoreError.message("上传失败：" + raw)))
                 return
             }
+            progress?(1)
             completion(.success(t))
-        }.resume()
+        }
+        if let progress = progress {
+            let delegate = UploadProgressDelegate(progress: progress)
+            let session = URLSession(configuration: .default, delegate: delegate, delegateQueue: nil)
+            session.dataTask(with: req, completionHandler: handleResult).resume()
+        } else {
+            URLSession.shared.dataTask(with: req, completionHandler: handleResult).resume()
+        }
+    }
+}
+
+/// 仅用于把 URLSession 的上传字节进度转发给上传面板。
+private final class UploadProgressDelegate: NSObject, URLSessionTaskDelegate {
+    let progress: (Double) -> Void
+    init(progress: @escaping (Double) -> Void) { self.progress = progress }
+    func urlSession(_ session: URLSession, task: URLSessionTask,
+                    didSendBodyData bytesSent: Int64,
+                    totalBytesSent: Int64,
+                    totalBytesExpectedToSend: Int64) {
+        guard totalBytesExpectedToSend > 0 else { return }
+        let f = Double(totalBytesSent) / Double(totalBytesExpectedToSend)
+        DispatchQueue.main.async { self.progress(min(1, max(0, f))) }
     }
 }
 
@@ -429,17 +458,48 @@ extension StoreClient {
 
     private static let tokenKey = "OCStoreUserToken"
     private static let userKey = "OCStoreUserData"
+    private static let tokenOriginKey = "OCStoreUserTokenOrigin"
+
+    /// scheme://host[:port] of the current store. Used to bind the login token
+    /// to the server that issued it (P1-04).
+    fileprivate static var storeOrigin: String {
+        guard let u = baseURL else { return "" }
+        var s = (u.scheme ?? "") + "://" + (u.host ?? "")
+        if let port = u.port { s += ":\(port)" }
+        return s.lowercased()
+    }
+
+    fileprivate static func clearStoredSession() {
+        let d = UserDefaults.standard
+        d.removeObject(forKey: tokenKey)
+        d.removeObject(forKey: userKey)
+        d.removeObject(forKey: tokenOriginKey)
+    }
 
     static var userToken: String {
-        get { UserDefaults.standard.string(forKey: tokenKey) ?? "" }
+        get {
+            let d = UserDefaults.standard
+            guard let origin = d.string(forKey: tokenOriginKey), !origin.isEmpty else { return "" }
+            guard origin == storeOrigin else {
+                clearStoredSession()
+                return ""
+            }
+            return d.string(forKey: tokenKey) ?? ""
+        }
         set {
-            if newValue.isEmpty { UserDefaults.standard.removeObject(forKey: tokenKey) }
-            else { UserDefaults.standard.set(newValue, forKey: tokenKey) }
+            let d = UserDefaults.standard
+            if newValue.isEmpty {
+                clearStoredSession()
+            } else {
+                d.set(newValue, forKey: tokenKey)
+                d.set(storeOrigin, forKey: tokenOriginKey)
+            }
         }
     }
 
     static var currentUser: StoreUser? {
         get {
+            guard !userToken.isEmpty else { return nil }
             guard let data = UserDefaults.standard.data(forKey: userKey),
                   let obj = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
             else { return nil }

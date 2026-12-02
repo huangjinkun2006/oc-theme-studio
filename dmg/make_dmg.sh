@@ -12,7 +12,11 @@ ROOT="$(cd "$HERE/../.." && pwd)"
 CACHE="$ROOT/.cache/dmg"
 PYLIB="$CACHE/pylib"
 STAGE="$CACHE/stage"
-OUT="$ROOT/OC Theme Studio.dmg"
+# Read the version straight from the source plist so the DMG filename always
+# carries it (e.g. "OC Theme Studio-2.7.8.dmg"). The dmgbuild volume name stays
+# fixed for the drag-to-install background/arrow layout.
+VER="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$HERE/../Info.plist" | tr -d '[:space:]')"
+OUT="$ROOT/OC Theme Studio-${VER}.dmg"
 APP="$ROOT/OC Theme Studio (Swift).app"
 export OCTHEME_ROOT="$ROOT"
 
@@ -29,7 +33,10 @@ fi
 # Always refresh it from the pristine source and lint before packaging.
 cp "$HERE/../Info.plist" "$APP/Contents/Info.plist"
 /usr/bin/plutil -lint "$APP/Contents/Info.plist"
-/usr/bin/codesign --force --deep --sign - "$APP" 2>/dev/null || true
+/usr/bin/find "$APP" -type f -name '._*' -delete
+/usr/bin/xattr -dr com.apple.quarantine "$APP" 2>/dev/null || true
+/usr/bin/codesign --force --deep --sign - "$APP"
+/usr/bin/codesign --verify --deep --strict "$APP"
 
 echo "==> 2/5 生成带箭头的安装背景"
 /usr/bin/swiftc "$HERE/make_background.swift" -o "$CACHE/make_bg"
@@ -45,7 +52,10 @@ dst = os.path.join(stage, "OC Theme Studio.app")
 shutil.copytree(src, dst, symlinks=True)
 print("staged:", dst)
 PY
+/usr/bin/find "$STAGE/OC Theme Studio.app" -type f -name '._*' -delete
+/usr/bin/xattr -dr com.apple.quarantine "$STAGE/OC Theme Studio.app" 2>/dev/null || true
 /usr/bin/codesign --force --deep --sign - "$STAGE/OC Theme Studio.app"
+/usr/bin/codesign --verify --deep --strict "$STAGE/OC Theme Studio.app"
 
 echo "==> 4/5 准备 DMG 构建依赖（仅写入本地缓存）"
 if [ ! -d "$PYLIB/dmgbuild" ]; then

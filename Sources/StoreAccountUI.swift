@@ -7,6 +7,9 @@ import AppKit
 // MARK: 登录 / 注册
 
 private final class StoreAccountView: NSView {
+    /// 本视图 layout() 按「从上往下」算 y 坐标，必须 flipped；
+    /// 否则整张表单会上下颠倒（按钮跑到顶上、切换器掉到底部）。
+    override var isFlipped: Bool { true }
     let seg = NSSegmentedControl(labels: ["登录", "注册"], trackingMode: .selectOne,
                                  target: nil, action: nil)
     let userF = UI.field("用户名（2-20 位中文 / 字母 / 数字）")
@@ -26,6 +29,9 @@ private final class StoreAccountView: NSView {
         }
         passF.placeholderString = "密码"
         pass2F.placeholderString = "确认密码"
+        // 错误 / 状态提示允许折两行，否则长提示会被截尾。
+        msg.lineBreakMode = .byWordWrapping
+        msg.maximumNumberOfLines = 2
         seg.font = .systemFont(ofSize: 12, weight: .semibold)
         seg.segmentStyle = .rounded
         for v in [seg, userF, nickF, passF, pass2F, msg, cancelBtn, submitBtn] as [NSView] {
@@ -85,10 +91,39 @@ final class StoreAccountWindowController: NSWindowController {
         v.pass2F.isHidden = !registering
         v.submitBtn.title = registering ? "注册" : "登录"
         v.msg.stringValue = ""
+        // 登录形态比注册少两个输入框，窗口跟着收短，别在底部留一大片空白。
+        let h: CGFloat = registering ? 330 : 252
+        if let w = window, abs(w.contentRect(forFrameRect: w.frame).height - h) > 0.5 {
+            w.setContentSize(NSSize(width: 390, height: h))
+        }
         v.needsLayout = true
     }
 
+    /// 弹出时居中并把光标放进用户名框，让表单一眼看出可以输入。
+    override func showWindow(_ sender: Any?) {
+        window?.center()
+        super.showWindow(sender)
+        window?.makeFirstResponder(v.userF)
+    }
+
     @objc private func cancel() { window?.orderOut(nil) }
+
+    // MARK: 调试通道（--storelogin）：程序化填表并提交，供无头验证登录链路。
+    var debugMsg: String { v.msg.stringValue }
+    var debugBusy: Bool { busy }
+    var debugSubmitEnabled: Bool { v.submitBtn.isEnabled }
+    func debugFill(user: String, pass: String) {
+        v.seg.selectedSegment = 0
+        modeChanged()
+        v.userF.stringValue = user
+        v.passF.stringValue = pass
+        submit()
+    }
+    /// 调试通道：切到登录 / 注册形态，用于布局快照。
+    func debugMode(register: Bool) {
+        v.seg.selectedSegment = register ? 1 : 0
+        modeChanged()
+    }
 
     @objc private func submit() {
         guard !busy else { return }
@@ -113,10 +148,16 @@ final class StoreAccountWindowController: NSWindowController {
                 self.v.submitBtn.isEnabled = true
                 switch result {
                 case .success:
+                    self.v.msg.stringValue = ""
                     self.window?.orderOut(nil)
                     self.onDone?()
                 case .failure(let err):
-                    self.v.msg.stringValue = err.localizedDescription
+                    var text = err.localizedDescription
+                    // 账号不存在 / 密码错在服务端是同一句提示（防枚举），这里补一条出路。
+                    if text.contains("不正确") || text.contains("不存在") {
+                        text += "（还没有账号？切到上方「注册」新建一个）"
+                    }
+                    self.v.msg.stringValue = text
                 }
             }
         }
@@ -133,6 +174,8 @@ final class StoreAccountWindowController: NSWindowController {
 // MARK: 编辑资料
 
 private final class StoreProfileEditView: NSView {
+    /// 同 StoreAccountView：layout() 是从上往下的坐标，必须 flipped。
+    override var isFlipped: Bool { true }
     let avatarBtn = NSButton()
     let pickBtn = UI.button("选择头像…", height: 26)
     let clearBtn = UI.button("移除头像", height: 26)
@@ -225,7 +268,7 @@ final class StoreProfileEditWindowController: NSWindowController {
         panel.canChooseFiles = true
         panel.canChooseDirectories = false
         panel.allowsMultipleSelection = false
-        panel.allowedFileTypes = ["png", "jpg", "jpeg", "webp", "gif"]
+        Design.FileType.allow(["png", "jpg", "jpeg", "webp", "gif"], on: panel)
         panel.message = "选择头像图片（不超过 2 MB）"
         panel.beginSheetModal(for: win) { [weak self] resp in
             guard let self = self, resp == .OK, let url = panel.url else { return }
@@ -487,6 +530,8 @@ final class StoreUserProfileWindowController: NSWindowController {
 // MARK: 上传主题新版本
 
 private final class StoreVersionUploadView: NSView {
+    /// 同 StoreAccountView：layout() 是从上往下的坐标，必须 flipped。
+    override var isFlipped: Bool { true }
     let infoF = UI.label("", size: 11, color: StorePalette.muted)
     let versionF = UI.field("版本号，如 1.1")
     let notesF = UI.field("更新说明（可选）")
@@ -555,7 +600,7 @@ final class StoreVersionUploadWindowController: NSWindowController {
         panel.canChooseFiles = true
         panel.canChooseDirectories = false
         panel.allowsMultipleSelection = false
-        panel.allowedFileTypes = ["zip"]
+        Design.FileType.allow(["zip"], on: panel)
         panel.message = "选择新版本的主题包 .zip"
         panel.beginSheetModal(for: win) { [weak self] resp in
             guard let self = self, resp == .OK, let url = panel.url else { return }

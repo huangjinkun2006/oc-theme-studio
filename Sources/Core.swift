@@ -19,6 +19,9 @@ enum Paths {
     static let themes = support.appendingPathComponent("themes", isDirectory: true)
     static let backups = support.appendingPathComponent("backups", isDirectory: true)
     static let state = support.appendingPathComponent("state.json")
+    /// Persistent state/lock files for EFI write transactions. Kept outside the
+    /// EFI volume so a crash or unplug can still be diagnosed on next launch.
+    static let efiOps = support.appendingPathComponent("efi-ops", isDirectory: true)
     static let scratch = support.appendingPathComponent(".scratch", isDirectory: true)
     /// User-imported wallpapers / icons for the asset library. Bundled presets
     /// live in the read-only app bundle and are never written to.
@@ -31,6 +34,7 @@ enum Paths {
         try? fm.createDirectory(at: themes, withIntermediateDirectories: true)
         try? fm.createDirectory(at: backups, withIntermediateDirectories: true)
         try? fm.createDirectory(at: scratch, withIntermediateDirectories: true)
+        try? fm.createDirectory(at: efiOps, withIntermediateDirectories: true)
         try? fm.createDirectory(at: assets, withIntermediateDirectories: true)
         try? fm.createDirectory(at: support, withIntermediateDirectories: true)
         seedThemes()

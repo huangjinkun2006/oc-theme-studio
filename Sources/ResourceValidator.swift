@@ -89,6 +89,26 @@ enum ResourceValidator {
         "Shell": (diskIconDimension, diskIconDimension, false),
     ]
 
+    /// Where a resource is going to be written. Only the Image bucket carries
+    /// OpenCanopy's boot-icon geometry rules; Font/Label/Audio are validated
+    /// for structural integrity but must never be resized as boot icons.
+    enum ResourceRole {
+        case image
+        case font
+        case label
+        case audio
+        /// Standalone validation (asset library, debug tools). Any `.icns`
+        /// handled here may be staged into `Image` later, so it uses the same
+        /// default rules as `image`.
+        case generic
+    }
+
+    /// Ratio boundaries shared with `ICNSConverter.resolve`: outside this
+    /// range a bitmap is artwork (16:9 wallpaper, 2:1 toggle switch), not a
+    /// square boot icon.
+    private static let artworkRatioLow = 0.74
+    private static let artworkRatioHigh = 1.35
+
     // MARK: - Results
 
     struct Verdict {
@@ -102,21 +122,32 @@ enum ResourceValidator {
 
     // MARK: - Dispatch
 
-    /// Validate a resource file by its extension.
-    static func validate(_ url: URL) -> Verdict {
+    /// Validate a resource file by its extension and destination role.
+    static func validate(_ url: URL, role: ResourceRole = .generic) -> Verdict {
         let ext = url.pathExtension.lowercased()
         switch ext {
         case "bin": return validateFontBin(url)
         case "png": return validatePNG(url)
-        case "icns": return validateICNS(url, scale: 1)
+        case "icns": return validateICNS(url, role: role)
         case "lbl", "l2x": return validateLabel(url)
+        case "ttf", "otf", "pf2":
+            // OpenCanopy only loads BMF glyph tables (Font_1x.bin / 2x.bin).
+            // A TrueType/OpenType file in Resources/Font is silently ignored,
+            // leaving no usable font and dropping the picker to text mode.
+            // Reject it for the font destination so it is never written there.
+            if role == .font {
+                return Verdict(ok: false,
+                               reason: "OpenCanopy 不读取 TTF/OTF 字体，必须是 BMF 的 Font_1x.bin / Font_2x.bin",
+                               height: nil)
+            }
+            return good
         default: return good
         }
     }
 
     /// True when the file may be written to the EFI as-is.
-    static func isUsable(_ url: URL) -> Bool {
-        validate(url).ok
+    static func isUsable(_ url: URL, role: ResourceRole = .generic) -> Bool {
+        validate(url, role: role).ok
     }
 
     // MARK: - Fonts
@@ -241,10 +272,15 @@ enum ResourceValidator {
 
     /// Validate an `.icns` icon the way `GuiIcnsToImageIcon()` does.
     ///
-    /// `scale` selects the record OpenCanopy reads: `ic07` for 1x, `ic13` for
-    /// 2x. The container must declare its true size, the payload must be a PNG
-    /// and — for icons with a known size — the dimensions must match.
-    static func validateICNS(_ url: URL, scale: Int) -> Verdict {
+    /// The container must declare its true size and both bitmaps must be valid
+    /// PNGs. Size rules are then applied by *role*, not by an ever-growing list
+    /// of file names: known UI controls keep their OpenCanopy-specific spec,
+    /// non-square artwork (wallpapers, toggles) is exempt, and every other
+    /// near-square icon in `Image` is treated as a boot/disk icon and rejected
+    /// when it exceeds 128×128 / 256×256. Unknown names can no longer leak
+    /// oversized icons past the validator.
+    static func validateICNS(_ url: URL, scale: Int = 1,
+                             role: ResourceRole = .generic) -> Verdict {
         guard let data = try? Data(contentsOf: url), data.count >= 8 else {
             return Verdict(ok: false, reason: "无法读取", height: nil)
         }
@@ -276,13 +312,20 @@ enum ResourceValidator {
         guard let dims = found[key] else {
             return Verdict(ok: false, reason: "ICNS 缺少 \(key) 缩放图层", height: nil)
         }
-        let stem = url.deletingPathExtension().lastPathComponent
+        guard role == .image || role == .generic else { return good }
+
+        // Fixed UI controls are what `iconSpecs` was written for. Keep their
+        // exact/allowLess behaviour; Cursor (24x24), Dot (7x7) etc. are valid.
+        // EFI imports sometimes carry Windows-style backslash paths inside a
+        // single file name. Match the final component so "...\Selected.icns"
+        // still gets its 144x144 UI rule instead of being mistaken for a
+        // 144px boot icon and needlessly downsampled.
+        let rawStem = url.deletingPathExtension().lastPathComponent
+        let stem = rawStem.components(separatedBy: CharacterSet(charactersIn: "/\\")).last ?? rawStem
         if let spec = iconSpecs[stem] {
             let wantW = spec.width * scale
             let wantH = spec.height * scale
             if spec.allowLess {
-                // OpenCanopy compares both axes against MatchWidth when
-                // AllowLessSize is set, and additionally requires non-zero.
                 if dims.0 > wantW || dims.1 > wantW || dims.0 == 0 || dims.1 == 0 {
                     return Verdict(ok: false,
                                   reason: "图标尺寸 \(dims.0)x\(dims.1) 超出允许范围",
@@ -293,8 +336,32 @@ enum ResourceValidator {
                               reason: "图标尺寸 \(dims.0)x\(dims.1) 与要求的 \(wantW)x\(wantH) 不符",
                               height: nil)
             }
+            return good
+        }
+
+        // Everything else needs both layers to decide whether it is artwork or
+        // a boot icon. A missing ic13 would silently pass a 2x picker.
+        guard let d1 = found["ic07"], let d2 = found["ic13"] else {
+            return Verdict(ok: false, reason: "ICNS 需同时包含 ic07 与 ic13 图层", height: nil)
+        }
+        if isArtwork(d1) || isArtwork(d2) { return good }
+
+        // Default rule for unknown near-square names: reject any size larger
+        // than OpenCanopy's budget so the apply path downsamples it instead of
+        // letting the picker fall back to built-in icons.
+        let max1 = diskIconDimension
+        let max2 = diskIconDimension * 2
+        if d1.0 > max1 || d1.1 > max1 || d2.0 > max2 || d2.1 > max2 {
+            return Verdict(ok: false,
+                           reason: "启动项图标尺寸 1x=\(d1.0)x\(d1.1) 2x=\(d2.0)x\(d2.1) 超过 OpenCanopy 上限 \(max1)x\(max1)/\(max2)x\(max2)",
+                           height: nil)
         }
         return good
+    }
+
+    private static func isArtwork(_ dims: (Int, Int)) -> Bool {
+        let ratio = Double(dims.0) / Double(max(1, dims.1))
+        return ratio < artworkRatioLow || ratio > artworkRatioHigh
     }
 
     // MARK: - Labels

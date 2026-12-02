@@ -138,7 +138,8 @@ final class BootPickerView: NSView {
 
     private func drawEntries(in screen: NSRect) {
         iconFrames = []
-        let icons = theme?.icons ?? []
+        // 按启动项显示（名字 + Logo 的策展列表），不是主题里的全部图标素材。
+        let icons = theme?.bootEntries ?? []
         guard !icons.isEmpty else {
             let t = "导入主题包后，这里会显示真实的启动项图标"
             (t as NSString).draw(at: NSPoint(x: screen.midX - 145, y: screen.midY - 8),

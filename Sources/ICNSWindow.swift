@@ -409,7 +409,7 @@ final class ICNSWindowController: NSWindowController, NSWindowDelegate {
         p.canChooseFiles = true
         p.canChooseDirectories = false
         p.allowsMultipleSelection = false
-        p.allowedFileTypes = Array(ICNSConverter.readableExtensions)
+        Design.FileType.allow(Array(ICNSConverter.readableExtensions), on: p)
         p.beginSheetModal(for: window!) { [weak self] resp in
             guard resp == .OK, let u = p.url else { return }
             self?.loadSource(u)
@@ -422,7 +422,7 @@ final class ICNSWindowController: NSWindowController, NSWindowDelegate {
             let p = NSSavePanel()
             p.title = "保存 ICNS"
             p.nameFieldStringValue = self.outputName()
-            p.allowedFileTypes = ["icns"]
+            Design.FileType.allow(["icns"], on: p)
             p.canCreateDirectories = true
             p.beginSheetModal(for: self.window!) { resp in
                 guard resp == .OK, let u = p.url else { return }

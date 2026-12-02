@@ -156,6 +156,23 @@ enum ICNSConverter {
         return png
     }
 
+    /// Build an OpenCanopy .icns straight from in-memory PNG bytes at an exact
+    /// 1x size (2x is generated automatically). Used by the AI theme builder,
+    /// which renders UI chrome into memory and must not round-trip via disk.
+    /// `fit = .cover` keeps fixed UI controls (cursor / dot) crisp without
+    /// padding, while wallpapers use `.contain` to preserve the whole scene.
+    static func icns(fromPNG png: Data, size1x: (Int, Int),
+                     fit: ICNSFit = .contain) throws -> Data {
+        guard let image = NSImage(data: png) else {
+            throw AppError.message("无法读取内存中的 PNG 数据")
+        }
+        let (w1, h1) = size1x
+        let (w2, h2) = (w1 * 2, h1 * 2)
+        let png1 = try render(image, width: w1, height: h1, fit: fit)
+        let png2 = try render(image, width: w2, height: h2, fit: fit)
+        return container(png1x: png1, png2x: png2)
+    }
+
     static func container(png1x: Data, png2x: Data) -> Data {
         var d = Data()
         func u32(_ v: UInt32) {

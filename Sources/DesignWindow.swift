@@ -491,7 +491,7 @@ final class DesignWindowController: NSWindowController, NSWindowDelegate {
         let p = NSOpenPanel()
         p.title = title
         p.message = message ?? ""
-        p.allowedFileTypes = types
+        Design.FileType.allow(types, on: p)
         p.allowsMultipleSelection = false
         p.canChooseDirectories = false
         return p.runModal() == .OK ? p.url : nil
@@ -501,7 +501,7 @@ final class DesignWindowController: NSWindowController, NSWindowDelegate {
         let p = NSSavePanel()
         p.title = title
         p.nameFieldStringValue = name
-        p.allowedFileTypes = types
+        Design.FileType.allow(types, on: p)
         p.canCreateDirectories = true
         return p.runModal() == .OK ? p.url : nil
     }
