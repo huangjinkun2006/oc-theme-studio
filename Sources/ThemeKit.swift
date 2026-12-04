@@ -237,17 +237,26 @@ func buildManifest(_ themeDir: URL, name: String, source: String) -> [String: An
         }
     }
 
-    // One representative per stem, prefer the highest-resolution variant.
-    var chosen: [String: (Int64, String)] = [:]
+    // One representative per stem. OpenCanopy reads .icns, so prefer it over
+    // a same-named .png even when the PNG file is bigger — a leftover PNG from
+    // an earlier theme must not become the previewed background/icon.
+    func assetPriority(_ url: URL) -> Int { ext(url) == ".icns" ? 2 : 1 }
+    var chosen: [String: (Int, Int64, String)] = [:]
     for r in icons {
         let stem = (r as NSString).lastPathComponent
         let base = (stem as NSString).deletingPathExtension.lowercased()
-        let s = fileSize(themeDir.appendingPathComponent(r))
-        if chosen[base] == nil || s > chosen[base]!.0 { chosen[base] = (s, r) }
+        let u = themeDir.appendingPathComponent(r)
+        let priority = assetPriority(u)
+        let s = fileSize(u)
+        if let cur = chosen[base] {
+            if priority > cur.0 || (priority == cur.0 && s > cur.1) { chosen[base] = (priority, s, r) }
+        } else {
+            chosen[base] = (priority, s, r)
+        }
     }
     var iconList: [[String: Any]] = []
     for (_, value) in chosen {
-        let r = value.1
+        let r = value.2
         let stem = ((r as NSString).lastPathComponent as NSString).deletingPathExtension
         iconList.append([
             "path": r,
@@ -264,7 +273,15 @@ func buildManifest(_ themeDir: URL, name: String, source: String) -> [String: An
     }
     if iconList.count > 24 { iconList = Array(iconList.prefix(24)) }
 
-    backgrounds.sort { fileSize(themeDir.appendingPathComponent($0)) > fileSize(themeDir.appendingPathComponent($1)) }
+    // Same rule for backgrounds: OpenCanopy loads Background.icns. A stale
+    // Background.png may be much larger but would show a different picture.
+    backgrounds.sort {
+        let a = themeDir.appendingPathComponent($0)
+        let b = themeDir.appendingPathComponent($1)
+        let pa = assetPriority(a), pb = assetPriority(b)
+        if pa != pb { return pa > pb }
+        return fileSize(a) > fileSize(b)
+    }
     let background = backgrounds.first
     let selected = uiAssets.first { ($0 as NSString).lastPathComponent.lowercased().contains("select") }
     let cursor = uiAssets.first {
@@ -837,58 +854,124 @@ final class ThemeLibrary {
         }
     }
 
-    /// Find an already-imported copy of the current theme for the same EFI
-    /// device. Preference order: a copy the user has edited (visual layout or
-    /// renamed labels) first, then the most recently imported one. This keeps
-    /// repeated "载入当前主题" clicks from piling up empty copies and, most
-    /// importantly, never hides the copy the user was just editing.
-    private func existingEFICopy(for device: String) -> Theme? {
-        var best: (theme: Theme, score: Int, date: Date)? = nil
+    /// PickerVariant from the mounted EFI's config.plist (Misc -> Boot). Empty
+    /// means OpenCore is allowed to pick its own default variant.
+    private func efiPickerVariantRaw(_ resources: URL) -> String {
+        let cfg = resources.deletingLastPathComponent().appendingPathComponent("config.plist")
+        guard let data = try? Data(contentsOf: cfg), let pl = plistRead(data) else { return "" }
+        let boot = (pl["Misc"] as? [String: Any])?["Boot"] as? [String: Any] ?? [:]
+        return (boot["PickerVariant"] as? String ?? "")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    /// Stable, process-independent fingerprint of the resources we just read.
+    /// Swift's `hashValue` is randomised per process, so use FNV-1a here —
+    /// otherwise a fresh snapshot would be made on every app launch.
+    private func efiResourceFingerprint(_ sources: [URL]) -> String {
+        var parts: [String] = []
+        for u in sources {
+            let m = (try? u.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate
+            let t = m.map { Int64($0.timeIntervalSince1970) } ?? 0
+            parts.append("\(u.lastPathComponent)|\(fileSize(u))|\(t)")
+        }
+        let text = parts.sorted().joined(separator: ";")
+        var h: UInt64 = 14695981039346656037
+        for b in text.utf8 { h ^= UInt64(b); h = h &* 1099511628211 }
+        return String(format: "%016llx", h)
+    }
+
+    /// Find an already-imported copy of the *same* EFI snapshot. A copy made
+    /// from an older state is deliberately not reused: this button must show
+    /// what is on EFI now, not a stale library snapshot.
+    private func existingEFICopy(for device: String, fingerprint: String) -> Theme? {
+        var best: (theme: Theme, date: Date)? = nil
         for t in themes where t.fromEfi {
             let fe = t.raw["fromEfi"] as? [String: Any] ?? [:]
-            guard (fe["device"] as? String) == device else { continue }
-            let overrides = (t.raw["labelOverrides"] as? [String: String] ?? [:])
-            let entries = t.raw["bootEntries"] as? [[String: Any]] ?? []
-            let edited = (t.raw["layout"] != nil ? 2 : 0)
-                + (overrides.isEmpty ? 0 : 4)
-                + (entries.isEmpty ? 0 : 1)
+            guard (fe["device"] as? String) == device,
+                  (fe["fingerprint"] as? String) == fingerprint else { continue }
             let mf = t.dir.appendingPathComponent("manifest.json")
             let date = (try? mf.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate
                 ?? .distantPast
-            if best == nil || edited > best!.score || (edited == best!.score && date > best!.date) {
-                best = (t, edited, date)
-            }
+            if best == nil || date > best!.date { best = (t, date) }
         }
         return best?.theme
     }
 
     /// Read-only copy of the theme currently installed on a mounted EFI.
-    /// Repeated loads for the same device reuse one copy instead of creating a
-    /// new snapshot each time, so edits made in that copy are never buried.
+    ///
+    /// OpenCanopy only loads icons from the folder named by `PickerVariant`.
+    /// Real EFI partitions often keep several variants side by side (e.g.
+    /// FairyPlus/SwitchTheme and chris1111/Flavours-Alt); recursively reading
+    /// all of them and flattening by filename produced a mixture that was not
+    /// the theme shown at boot. We now follow PickerVariant from config.plist.
+    ///
+    /// Repeated loads with unchanged EFI resources reuse the one copy; when
+    /// EFI changed, a fresh snapshot is created instead of hiding the new
+    /// state behind an old edited copy.
     @discardableResult
     func importCurrentTheme(mount: String, device: String, name: String?,
                             reuseExisting: Bool = true) throws -> Theme {
         let base = URL(fileURLWithPath: mount).appendingPathComponent("EFI/OC/Resources", isDirectory: true)
         guard isDir(base) else { throw AppError.message("该 EFI 分区没有 EFI/OC/Resources 目录") }
-        let subdirs = ["Image", "Font", "Label", "Audio", "Sound"]
-        var sources: [URL] = []
-        for sub in subdirs {
-            let d = base.appendingPathComponent(sub)
-            sources += iterFiles(d)
+        let imageRoot = base.appendingPathComponent("Image", isDirectory: true)
+        let rawVariant = efiPickerVariantRaw(base)
+        var variant = ""
+        var variantOrigin = "none"
+        var imageSources: [URL] = []
+
+        if !rawVariant.isEmpty {
+            let relative = variantLayout(rawVariant, fallback: "").relative
+            let dir = imageRoot.appendingPathComponent(relative, isDirectory: true)
+            if isDir(dir) {
+                variant = relative
+                variantOrigin = "config"
+                imageSources = iterFiles(dir)
+            }
         }
-        let images = sources.filter { imageExt.contains(ext($0)) }
-        guard !images.isEmpty else { throw AppError.message("该 EFI 上没有可预览的主题图片") }
+        if imageSources.isEmpty {
+            // No usable PickerVariant: a single installed variant is
+            // unambiguous, so prefer it over guessing a default.
+            let subs = ((try? fm.contentsOfDirectory(at: imageRoot, includingPropertiesForKeys: nil)) ?? [])
+                .filter { isDir($0) && !$0.lastPathComponent.hasPrefix(".") }
+            if subs.count == 1 {
+                variant = rel(imageRoot, subs[0])
+                variantOrigin = "single-variant"
+                imageSources = iterFiles(subs[0])
+            }
+        }
+        if imageSources.isEmpty {
+            let direct = ((try? fm.contentsOfDirectory(at: imageRoot, includingPropertiesForKeys: nil)) ?? [])
+                .filter { !isDir($0) && !$0.lastPathComponent.hasPrefix("._") && imageExt.contains(ext($0)) }
+            if !direct.isEmpty {
+                variantOrigin = "image-root"
+                imageSources = direct
+            }
+        }
+        if imageSources.isEmpty {
+            // Last resort: keep the old flatten-all behaviour so the user
+            // still gets something, but label it clearly in the manifest.
+            variantOrigin = "all-variants"
+            imageSources = iterFiles(imageRoot)
+        }
+
+        let images = imageSources.filter { imageExt.contains(ext($0)) }
+        guard !images.isEmpty else {
+            throw AppError.message("该 EFI 的 PickerVariant（\(rawVariant.isEmpty ? "未设置" : rawVariant)）下没有可预览的主题图片")
+        }
+        var sources = images
+        for sub in ["Font", "Label", "Audio", "Sound"] {
+            sources += iterFiles(base.appendingPathComponent(sub, isDirectory: true))
+        }
+        let fingerprint = efiResourceFingerprint(sources)
         let dev = device.isEmpty ? "EFI" : device
 
-        // Reuse an existing copy for this device so the user's in-progress
-        // edits (layout / label names / boot entries) stay visible. Only skip
-        // this when the caller explicitly asks for a fresh snapshot.
-        if reuseExisting, let existing = existingEFICopy(for: dev) {
+        if reuseExisting, let existing = existingEFICopy(for: dev, fingerprint: fingerprint) {
             reload()
             return existing
         }
 
-        let finalName = name ?? "当前 OC 主题 · \(dev)"
+        let variantTag = variant.isEmpty ? "" : " · \(variant)"
+        let finalName = name ?? "当前 OC 主题 · \(dev)\(variantTag)"
         let dest = Paths.themes.appendingPathComponent(slugId(finalName), isDirectory: true)
         try fm.createDirectory(at: dest, withIntermediateDirectories: true)
         for p in sources {
@@ -896,7 +979,13 @@ final class ThemeLibrary {
             if !fm.fileExists(atPath: target.path) { try? fm.copyItem(at: p, to: target) }
         }
         var mf = buildManifest(dest, name: finalName, source: "EFI/OC/Resources · \(dev)")
-        mf["fromEfi"] = ["device": dev, "mountPoint": mount, "imported": stamp("yyyy-MM-dd HH:mm")]
+        if !variant.isEmpty { mf["pickerVariant"] = variant }
+        mf["fromEfi"] = ["device": dev, "mountPoint": mount,
+                         "imported": stamp("yyyy-MM-dd HH:mm"),
+                         "variant": variant, "variantRaw": rawVariant,
+                         "variantOrigin": variantOrigin,
+                         "fingerprint": fingerprint,
+                         "fileCount": sources.count] as [String: Any]
         try jsonWrite(mf, to: dest.appendingPathComponent("manifest.json"))
         reload()
         guard let t = Theme(dir: dest) else { throw AppError.message("无法生成主题快照") }

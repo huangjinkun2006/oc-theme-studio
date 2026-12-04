@@ -65,15 +65,16 @@ enum UI {
     }
 
     static func section(_ text: String) -> NSTextField {
-        label(text.uppercased(), size: Design.Font.captionStrong,
+        label(text, size: Design.Font.captionStrong,
               weight: .semibold, color: Design.Color.textSecondary)
     }
 
-    static func button(_ title: String, height: CGFloat = 28,
+    static func button(_ title: String, height: CGFloat = 30,
                        accent: Bool = false) -> NSButton {
         let b = NSButton(title: title, target: nil, action: nil)
         b.bezelStyle = .rounded
-        b.font = .systemFont(ofSize: Design.Font.body, weight: accent ? .semibold : .regular)
+        b.controlSize = .regular
+        b.font = .systemFont(ofSize: Design.Font.body, weight: accent ? .semibold : .medium)
         b.frame.size.height = height
         if accent {
             b.bezelColor = Design.Color.accent
@@ -86,8 +87,8 @@ enum UI {
     static func checkbox(_ title: String, on: Bool = true) -> NSButton {
         let b = NSButton(checkboxWithTitle: title, target: nil, action: nil)
         b.state = on ? .on : .off
-        b.font = Design.Font.regular(Design.Font.smallStrong)
-        b.frame.size.height = 20
+        b.font = Design.Font.regular(Design.Font.small)
+        b.frame.size.height = 22
         return b
     }
 
@@ -96,7 +97,7 @@ enum UI {
         f.placeholderString = placeholder
         f.font = Design.Font.regular()
         f.bezelStyle = .roundedBezel
-        f.frame.size.height = 24
+        f.frame.size.height = 28
         return f
     }
 
@@ -200,10 +201,10 @@ final class ThemeRowView: NSTableCellView {
     private var thumbKey = ""
 
     private static let placeholder: NSImage = {
-        let img = NSImage(size: NSSize(width: 46, height: 46))
+        let img = NSImage(size: NSSize(width: 52, height: 52))
         img.lockFocus()
         Design.Color.surface.setFill()
-        NSRect(x: 0, y: 0, width: 46, height: 46).fill()
+        NSRect(x: 0, y: 0, width: 52, height: 52).fill()
         img.unlockFocus()
         return img
     }()
@@ -259,13 +260,13 @@ final class ThemeRowView: NSTableCellView {
 
     override func layout() {
         super.layout()
-        let pad: CGFloat = 10
-        thumb.frame = NSRect(x: pad, y: 8, width: 46, height: 46)
-        let x = pad + 46 + 10
+        let pad: CGFloat = 12
+        thumb.frame = NSRect(x: pad, y: 8, width: 52, height: 52)
+        let x = pad + 52 + 12
         let w = bounds.width - x - pad
-        nameF.frame = NSRect(x: x, y: 9, width: w, height: 17)
-        tagF.frame = NSRect(x: x, y: 28, width: min(70, w), height: 14)
-        metaF.frame = NSRect(x: x, y: 43, width: w, height: 14)
+        nameF.frame = NSRect(x: x, y: 10, width: w, height: 19)
+        tagF.frame = NSRect(x: x, y: 31, width: min(84, w), height: 16)
+        metaF.frame = NSRect(x: x, y: 49, width: w, height: 15)
     }
 }
 
@@ -298,11 +299,11 @@ final class EFIRowView: NSTableCellView {
 
     override func layout() {
         super.layout()
-        let pad: CGFloat = 10
+        let pad: CGFloat = 12
         let w = bounds.width - pad * 2
-        nameF.frame = NSRect(x: pad, y: 5, width: w, height: 16)
-        subF.frame = NSRect(x: pad, y: 22, width: w, height: 14)
-        badgesF.frame = NSRect(x: pad, y: 37, width: w, height: 13)
+        nameF.frame = NSRect(x: pad, y: 6, width: w, height: 18)
+        subF.frame = NSRect(x: pad, y: 26, width: w, height: 15)
+        badgesF.frame = NSRect(x: pad, y: 43, width: w, height: 14)
     }
 }
 
@@ -325,9 +326,10 @@ final class BackupRowView: NSTableCellView {
 
     override func layout() {
         super.layout()
-        let w = bounds.width - 20
-        nameF.frame = NSRect(x: 10, y: 4, width: w, height: 16)
-        subF.frame = NSRect(x: 10, y: 21, width: w, height: 14)
+        let pad: CGFloat = 12
+        let w = bounds.width - pad * 2
+        nameF.frame = NSRect(x: pad, y: 6, width: w, height: 17)
+        subF.frame = NSRect(x: pad, y: 25, width: w, height: 15)
     }
 }
 

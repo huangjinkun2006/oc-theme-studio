@@ -88,7 +88,7 @@ final class DesignCanvasView: NSView, NSTextFieldDelegate {
 
     override func draw(_ dirtyRect: NSRect) {
         super.draw(dirtyRect)
-        NSColor(calibratedWhite: 0.10, alpha: 1).setFill()
+        Design.Color.canvas.setFill()
         bounds.fill()
 
         let s = screenRect()
@@ -136,7 +136,7 @@ final class DesignCanvasView: NSView, NSTextFieldDelegate {
 
     private func drawGrid(in s: NSRect) {
         let step = max(4, s.width * CGFloat(layout.grid) / 1280)
-        NSColor(calibratedWhite: 1, alpha: 0.055).setStroke()
+        NSColor(calibratedWhite: 1, alpha: 0.05).setStroke()
         let g = NSBezierPath()
         g.lineWidth = 0.5
         var x = s.minX + step
@@ -525,34 +525,34 @@ final class DesignInspectorView: NSView {
     override var isFlipped: Bool { true }
 
     let header = UI.section("元素属性")
-    let kindLabel = UI.label("未选中元素", size: 12, weight: .semibold)
+    let kindLabel = UI.label("未选中元素", size: Design.Font.body, weight: .semibold)
     let assetBtn = UI.button("替换图片资源…", height: 26)
-    let textLabel = UI.label("文字内容", size: 10.5, color: .secondaryLabelColor)
+    let textLabel = UI.label("文字内容", size: Design.Font.caption, color: .secondaryLabelColor)
     let textField = UI.field("双击画布可就地编辑文字")
-    let fontLabel = UI.label("字体", size: 10.5, color: .secondaryLabelColor)
+    let fontLabel = UI.label("字体", size: Design.Font.caption, color: .secondaryLabelColor)
     let fontPop = NSPopUpButton(frame: .zero, pullsDown: false)
-    let sizeLabel = UI.label("字号", size: 10.5, color: .secondaryLabelColor)
+    let sizeLabel = UI.label("字号", size: Design.Font.caption, color: .secondaryLabelColor)
     let sizeField = UI.field("字号", value: "24")
     let sizeStep = NSStepper(frame: .zero)
     let boldChk = UI.checkbox("加粗", on: false)
-    let colorLabel = UI.label("颜色", size: 10.5, color: .secondaryLabelColor)
+    let colorLabel = UI.label("颜色", size: Design.Font.caption, color: .secondaryLabelColor)
     let colorWell = NSColorWell(frame: .zero)
-    let alignLabel = UI.label("对齐", size: 10.5, color: .secondaryLabelColor)
+    let alignLabel = UI.label("对齐", size: Design.Font.caption, color: .secondaryLabelColor)
     let alignCtrl = NSSegmentedControl(labels: ["左", "中", "右"],
                                        trackingMode: .selectOne,
                                        target: nil, action: nil)
-    let opacityLabel = UI.label("不透明度", size: 10.5, color: .secondaryLabelColor)
+    let opacityLabel = UI.label("不透明度", size: Design.Font.caption, color: .secondaryLabelColor)
     let opacitySlider = NSSlider(value: 1, minValue: 0.1, maxValue: 1,
                                  target: nil, action: nil)
     let hiddenChk = UI.checkbox("隐藏（不参与导出）", on: false)
     let line = UI.hLine()
     let snapChk = UI.checkbox("吸附到网格 / 居中 / 相邻元素", on: true)
-    let gridLabel = UI.label("网格", size: 10.5, color: .secondaryLabelColor)
+    let gridLabel = UI.label("网格", size: Design.Font.caption, color: .secondaryLabelColor)
     let gridPop = NSPopUpButton(frame: .zero, pullsDown: false)
     let fontFileBtn = UI.button("替换主题字体文件…", height: 26)
     let addTextBtn = UI.button("＋ 新增文字", height: 26)
     let addImageBtn = UI.button("＋ 新增图片元素", height: 26)
-    let hint = UI.label("", size: 10, color: .secondaryLabelColor)
+    let hint = UI.label("", size: Design.Font.caption, color: .secondaryLabelColor)
 
     var current: DesignElement?
     var onUpdate: ((DesignElement) -> Void)?
@@ -566,19 +566,19 @@ final class DesignInspectorView: NSView {
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
         wantsLayer = true
-        layer?.backgroundColor = NSColor.controlBackgroundColor.cgColor
-        layer?.cornerRadius = 8
-        layer?.borderColor = NSColor.separatorColor.cgColor
+        layer?.backgroundColor = Design.Color.surface.cgColor
+        layer?.cornerRadius = Design.Radius.card
+        layer?.borderColor = Design.Color.separator.cgColor
         layer?.borderWidth = 1
 
         fontPop.addItems(withTitles: ["系统字体"] + DesignStyle.availableFamilies)
-        fontPop.font = .systemFont(ofSize: 11)
+        fontPop.font = Design.Font.regular(Design.Font.caption)
         gridPop.addItems(withTitles: ["4", "8", "16", "32"])
         gridPop.selectItem(withTitle: "8")
-        gridPop.font = .systemFont(ofSize: 11)
+        gridPop.font = Design.Font.regular(Design.Font.caption)
         alignCtrl.selectedSegment = 1
         alignCtrl.segmentStyle = .rounded
-        alignCtrl.font = .systemFont(ofSize: 11)
+        alignCtrl.font = Design.Font.regular(Design.Font.caption)
         colorWell.color = .white
         textField.isContinuous = true
         textField.lineBreakMode = .byTruncatingTail
@@ -717,38 +717,38 @@ final class DesignInspectorView: NSView {
 
     override func layout() {
         super.layout()
-        let pad: CGFloat = 12
+        let pad: CGFloat = 14
         let w = bounds.width - pad * 2
-        var y: CGFloat = 12
+        var y: CGFloat = 14
 
-        header.frame = NSRect(x: pad, y: y, width: w, height: 15); y += 22
-        kindLabel.frame = NSRect(x: pad, y: y, width: w, height: 18); y += 25
-        assetBtn.frame = NSRect(x: pad, y: y, width: w, height: 26); y += 33
-        textLabel.frame = NSRect(x: pad, y: y, width: w, height: 14); y += 17
-        textField.frame = NSRect(x: pad, y: y, width: w, height: 24); y += 31
-        fontLabel.frame = NSRect(x: pad, y: y, width: 34, height: 16)
-        fontPop.frame = NSRect(x: pad + 38, y: y - 2, width: w - 38, height: 24); y += 31
-        sizeLabel.frame = NSRect(x: pad, y: y, width: 34, height: 16)
-        sizeField.frame = NSRect(x: pad + 38, y: y - 2, width: 64, height: 24)
-        sizeStep.frame = NSRect(x: pad + 108, y: y - 2, width: 18, height: 24)
-        boldChk.frame = NSRect(x: pad + 136, y: y - 2, width: 70, height: 20); y += 31
-        colorLabel.frame = NSRect(x: pad, y: y, width: 34, height: 16)
-        colorWell.frame = NSRect(x: pad + 38, y: y - 4, width: 44, height: 26)
-        alignLabel.frame = NSRect(x: pad + 96, y: y, width: 30, height: 16)
-        alignCtrl.frame = NSRect(x: pad + 128, y: y - 2, width: w - 128, height: 22); y += 33
-        opacityLabel.frame = NSRect(x: pad, y: y, width: 62, height: 16)
-        opacitySlider.frame = NSRect(x: pad + 66, y: y - 2, width: w - 66, height: 20); y += 29
-        hiddenChk.frame = NSRect(x: pad, y: y, width: w, height: 20); y += 27
-        line.frame = NSRect(x: pad, y: y, width: w, height: 1); y += 9
-        snapChk.frame = NSRect(x: pad, y: y, width: w, height: 20); y += 27
-        gridLabel.frame = NSRect(x: pad, y: y, width: 34, height: 16)
-        gridPop.frame = NSRect(x: pad + 38, y: y - 2, width: w - 38, height: 24); y += 31
-        fontFileBtn.frame = NSRect(x: pad, y: y, width: w, height: 26); y += 33
-        let bw = (w - 8) / 2
-        addTextBtn.frame = NSRect(x: pad, y: y, width: bw, height: 26)
-        addImageBtn.frame = NSRect(x: pad + bw + 8, y: y, width: bw, height: 26); y += 33
-        let hintY = max(y, bounds.height - 104)
+        header.frame = NSRect(x: pad, y: y, width: w, height: 18); y += 25
+        kindLabel.frame = NSRect(x: pad, y: y, width: w, height: 19); y += 27
+        assetBtn.frame = NSRect(x: pad, y: y, width: w, height: 28); y += 36
+        textLabel.frame = NSRect(x: pad, y: y, width: w, height: 15); y += 19
+        textField.frame = NSRect(x: pad, y: y, width: w, height: 28); y += 35
+        fontLabel.frame = NSRect(x: pad, y: y, width: 38, height: 17)
+        fontPop.frame = NSRect(x: pad + 42, y: y - 2, width: w - 42, height: 28); y += 35
+        sizeLabel.frame = NSRect(x: pad, y: y, width: 38, height: 17)
+        sizeField.frame = NSRect(x: pad + 42, y: y - 2, width: 68, height: 28)
+        sizeStep.frame = NSRect(x: pad + 114, y: y - 2, width: 18, height: 28)
+        boldChk.frame = NSRect(x: pad + 140, y: y - 2, width: w - 140, height: 22); y += 35
+        colorLabel.frame = NSRect(x: pad, y: y, width: 38, height: 17)
+        colorWell.frame = NSRect(x: pad + 42, y: y - 3, width: 48, height: 28)
+        alignLabel.frame = NSRect(x: pad + 100, y: y, width: 32, height: 17)
+        alignCtrl.frame = NSRect(x: pad + 136, y: y - 2, width: w - 136, height: 24); y += 37
+        opacityLabel.frame = NSRect(x: pad, y: y, width: 66, height: 17)
+        opacitySlider.frame = NSRect(x: pad + 70, y: y - 2, width: w - 70, height: 22); y += 32
+        hiddenChk.frame = NSRect(x: pad, y: y, width: w, height: 22); y += 30
+        line.frame = NSRect(x: pad, y: y, width: w, height: 1); y += 12
+        snapChk.frame = NSRect(x: pad, y: y, width: w, height: 22); y += 30
+        gridLabel.frame = NSRect(x: pad, y: y, width: 38, height: 17)
+        gridPop.frame = NSRect(x: pad + 42, y: y - 2, width: w - 42, height: 28); y += 35
+        fontFileBtn.frame = NSRect(x: pad, y: y, width: w, height: 28); y += 36
+        let bw = (w - 10) / 2
+        addTextBtn.frame = NSRect(x: pad, y: y, width: bw, height: 28)
+        addImageBtn.frame = NSRect(x: pad + bw + 10, y: y, width: bw, height: 28); y += 36
+        let hintY = max(y, bounds.height - 116)
         hint.frame = NSRect(x: pad, y: hintY, width: w,
-                            height: max(0, bounds.height - hintY - 10))
+                            height: max(0, bounds.height - hintY - 12))
     }
 }

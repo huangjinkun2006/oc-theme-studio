@@ -9,12 +9,12 @@ import AppKit
 final class DesignRootView: NSView {
     override var isFlipped: Bool { true }
 
-    let title = UI.label("", size: 13, weight: .semibold)
+    let title = UI.label("", size: Design.Font.title, weight: .semibold)
     let aspectCtrl = NSSegmentedControl(labels: ["16:9", "16:10", "4:3"],
                                         trackingMode: .selectOne,
                                         target: nil, action: nil)
     let saveBtn = UI.button("保存设计", height: 28, accent: true)
-    let libraryBtn = UI.button("🎨 素材库选图", height: 28)
+    let libraryBtn = UI.button("素材库选图", height: 30)
     let pngBtn = UI.button("导出合成 PNG…", height: 28)
     let icnsBtn = UI.button("导出背景 ICNS…", height: 28)
     let resetBtn = UI.button("恢复默认排版", height: 28)
@@ -22,7 +22,7 @@ final class DesignRootView: NSView {
     let topLine = UI.hLine()
     let canvas = DesignCanvasView()
     let inspector = DesignInspectorView()
-    let status = UI.label("", size: 10.5, color: .secondaryLabelColor)
+    let status = UI.label("", size: Design.Font.caption, color: .secondaryLabelColor)
     let bottomLine = UI.hLine()
 
     override init(frame frameRect: NSRect) {
@@ -41,42 +41,43 @@ final class DesignRootView: NSView {
 
     override func layout() {
         super.layout()
-        let pad: CGFloat = 14
+        let pad: CGFloat = 18
         let w = bounds.width
         // .fullSizeContentView puts content under the title bar; keep the
         // toolbar below the ~28pt title-bar strip.
         let top: CGFloat = 30
 
-        title.frame = NSRect(x: pad, y: top + 12, width: 150, height: 20)
-        aspectCtrl.frame = NSRect(x: pad + 158, y: top + 10, width: 120, height: 24)
+        title.frame = NSRect(x: pad, y: top + 12, width: 170, height: 24)
+        aspectCtrl.frame = NSRect(x: pad + 180, y: top + 10, width: 130, height: 26)
 
         let by: CGFloat = top + 8
-        let doneX = w - pad - 76
-        doneBtn.frame = NSRect(x: doneX, y: by, width: 76, height: 28)
-        resetBtn.frame = NSRect(x: doneX - 8 - 108, y: by, width: 108, height: 28)
-        icnsBtn.frame = NSRect(x: resetBtn.frame.minX - 8 - 146, y: by,
-                               width: 146, height: 28)
-        pngBtn.frame = NSRect(x: icnsBtn.frame.minX - 8 - 130, y: by,
-                              width: 130, height: 28)
-        saveBtn.frame = NSRect(x: pngBtn.frame.minX - 8 - 86, y: by,
-                               width: 86, height: 28)
-        libraryBtn.frame = NSRect(x: saveBtn.frame.minX - 8 - 118, y: by,
-                                  width: 118, height: 28)
+        let gap: CGFloat = 10
+        let doneX = w - pad - 84
+        doneBtn.frame = NSRect(x: doneX, y: by, width: 84, height: 30)
+        resetBtn.frame = NSRect(x: doneX - gap - 116, y: by, width: 116, height: 30)
+        icnsBtn.frame = NSRect(x: resetBtn.frame.minX - gap - 154, y: by,
+                               width: 154, height: 30)
+        pngBtn.frame = NSRect(x: icnsBtn.frame.minX - gap - 138, y: by,
+                              width: 138, height: 30)
+        saveBtn.frame = NSRect(x: pngBtn.frame.minX - gap - 92, y: by,
+                               width: 92, height: 30)
+        libraryBtn.frame = NSRect(x: saveBtn.frame.minX - gap - 124, y: by,
+                                  width: 124, height: 30)
 
-        topLine.frame = NSRect(x: pad, y: top + 48, width: w - pad * 2, height: 1)
-        bottomLine.frame = NSRect(x: pad, y: bounds.height - 34,
+        topLine.frame = NSRect(x: pad, y: top + 54, width: w - pad * 2, height: 1)
+        bottomLine.frame = NSRect(x: pad, y: bounds.height - 38,
                                   width: w - pad * 2, height: 1)
 
-        let bodyTop: CGFloat = top + 58
-        let bodyH = max(240, bounds.height - bodyTop - 40)
-        let inspW: CGFloat = 254
+        let bodyTop: CGFloat = top + 66
+        let bodyH = max(240, bounds.height - bodyTop - 48)
+        let inspW: CGFloat = 280
         inspector.frame = NSRect(x: w - pad - inspW, y: bodyTop,
                                  width: inspW, height: bodyH)
         canvas.frame = NSRect(x: pad, y: bodyTop,
-                              width: max(240, w - pad * 2 - inspW - 12),
+                              width: max(240, w - pad * 2 - inspW - 16),
                               height: bodyH)
-        status.frame = NSRect(x: pad, y: bounds.height - 26,
-                              width: w - pad * 2, height: 16)
+        status.frame = NSRect(x: pad, y: bounds.height - 30,
+                              width: w - pad * 2, height: 18)
     }
 }
 
@@ -103,11 +104,11 @@ final class DesignWindowController: NSWindowController, NSWindowDelegate {
 
     convenience init(theme: Theme, savedHandler: @escaping (String) -> Void) {
         let window = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 1240, height: 820),
+            contentRect: NSRect(x: 0, y: 0, width: 1320, height: 860),
             styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
             backing: .buffered, defer: false)
         window.title = "可视化设计 · \(theme.name)"
-        window.minSize = NSSize(width: 1060, height: 700)
+        window.minSize = NSSize(width: 1120, height: 740)
         window.center()
         window.setFrameAutosaveName("OCThemeStudioSwiftDesign")
         self.init(window: window)
@@ -129,7 +130,7 @@ final class DesignWindowController: NSWindowController, NSWindowDelegate {
 
     private func setup() {
         let r = root
-        r.title.stringValue = "✎ \(themeName)"
+        r.title.stringValue = themeName
         r.aspectCtrl.selectedSegment = aspectIndex(layout.aspect)
         r.canvas.theme = theme
         r.canvas.layout = layout

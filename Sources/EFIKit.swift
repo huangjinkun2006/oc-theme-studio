@@ -393,7 +393,7 @@ private func asInt(_ v: Any?) -> Int64 {
 /// The importer uses "/" internally, so normalise here and return both the
 /// config value and the matching filesystem relative directory. `Auto`
 /// resolves to the default Acidanthera\GoldenGate set.
-private func variantLayout(_ raw: String, fallback: String) -> (config: String, relative: String) {
+func variantLayout(_ raw: String, fallback: String) -> (config: String, relative: String) {
     var s = raw.trimmingCharacters(in: .whitespacesAndNewlines)
     if s.isEmpty { s = fallback }
     if s.isEmpty { s = "Acidanthera/GoldenGate" }
@@ -1201,8 +1201,10 @@ enum EFIActions {
     // MARK: Apply
 
     static func apply(theme: Theme, device dev: String, mount: String,
-                      replace: Bool, enablePicker: Bool, variant: String) -> ActionResult {
+                      replace: Bool, enablePicker: Bool, variant: String,
+                      progress: ((Double, String) -> Void)? = nil) -> ActionResult {
         do {
+            progress?(0.18, "正在校验 EFI 分区与 config.plist…")
             let mp = try verify(device: dev, mount: mount)
             let oc = URL(fileURLWithPath: mp).appendingPathComponent("EFI/OC", isDirectory: true)
             guard efiIsDir(oc) else {
@@ -1218,8 +1220,10 @@ enum EFIActions {
             }
 
             // 1) Local backup, no privilege needed.
+            progress?(0.24, "配置已读取，正在备份现有 Resources 与 config.plist…")
             let backup = try makeBackup(oc: oc, device: dev, mount: mp,
                                         theme: theme.name, suffix: theme.id)
+            progress?(0.34, "备份完成，正在校验主题资源…")
 
             // 2) Stage the theme files locally.
             try fm.createDirectory(at: Paths.scratch, withIntermediateDirectories: true)
@@ -1263,7 +1267,9 @@ enum EFIActions {
             // being written.
             var rejected: [String] = []
             var resizedCount = 0
-            for (folder, key) in buckets {
+            for (bucketIndex, (folder, key)) in buckets.enumerated() {
+                let bucketBase = 0.34 + 0.30 * Double(bucketIndex) / Double(buckets.count)
+                progress?(bucketBase, "正在校验 \(folder) 资源…")
                 var seen = Set<String>()
                 let rels = theme.installList(key).filter { seen.insert($0).inserted }
                 let paths = rels.compactMap { theme.url($0) }
@@ -1281,7 +1287,12 @@ enum EFIActions {
                     default: return .audio
                     }
                 }()
-                for p in paths {
+                for (fileIndex, p) in paths.enumerated() {
+                    if fileIndex % 6 == 0 {
+                        let fraction = bucketBase + 0.30 / Double(buckets.count)
+                            * Double(fileIndex) / Double(max(paths.count, 1))
+                        progress?(fraction, "正在校验 \(folder) 资源 \(fileIndex + 1)/\(paths.count)…")
+                    }
                     var verdict = ResourceValidator.validate(p, role: role)
                     var source = p
                     var downsampled = false
@@ -1306,6 +1317,7 @@ enum EFIActions {
                     try fm.copyItem(at: source, to: out)
                 }
             }
+            progress?(0.66, "正在补齐必需图标与字体…")
 
             // The mandatory icons are the ones OpenCanopy cannot start without:
             // their index is below ICON_NUM_MANDATORY, so a missing or broken
@@ -1416,6 +1428,7 @@ enum EFIActions {
             boot["PickerVariant"] = layout.config
             misc["Boot"] = boot
             pl["Misc"] = misc
+            progress?(0.76, "正在生成 config.plist…")
             let data = try PropertyListSerialization.data(fromPropertyList: pl,
                                                           format: .xml, options: 0)
             try data.write(to: stage.appendingPathComponent("config.plist"))
@@ -1423,6 +1436,7 @@ enum EFIActions {
             // 3) Privileged transactional commit. The full Resources tree is
             // staged with the new payload overlaid, so other picker variants
             // survive, and the old tree is kept for rollback.
+            progress?(0.80, "正在准备 EFI 事务写入…")
             let tx = transactionalWriteLines(
                 oc: oc, mount: mp,
                 baseResources: oc.appendingPathComponent("Resources", isDirectory: true),
@@ -1430,10 +1444,12 @@ enum EFIActions {
                 config: stage.appendingPathComponent("config.plist"),
                 replaceResources: true)
             let canopyFile = efiIsFile(oc.appendingPathComponent("Drivers/OpenCanopy.efi"))
+            progress?(0.86, "正在写入 EFI（可能弹管理员密码）…")
             let done = runEFIWrite(tx.lines, mount: mp)
             if !done.ok {
                 return ActionResult(ok: false, message: done.message, backupId: backup.id)
             }
+            progress?(0.96, "EFI 写入完成，正在读回校验…")
             var warning = ""
             if !canopyFile {
                 warning = "\n⚠️ EFI/OC/Drivers 缺少 OpenCanopy.efi，图形菜单不会加载。请放入与 OpenCore 同版本的驱动。"
@@ -1463,6 +1479,7 @@ enum EFIActions {
                 warning += "\nℹ️ 已为 \(canopyFilled.count) 个分类图标补上通用版副本"
                     + "（\(canopyFilled.joined(separator: "、"))），避免对应启动项只剩文字。"
             }
+            progress?(0.99, "写入完成，正在整理结果…")
             return ActionResult(ok: true,
                                 message: "已把「\(theme.name)」写入 EFI/OC/Resources/Image/\(layout.relative)，"
                                     + "PickerVariant = \(layout.config)" + warning

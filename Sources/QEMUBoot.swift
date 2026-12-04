@@ -1,4 +1,5 @@
 import AppKit
+import Darwin
 
 // MARK: - Real QEMU boot preview
 //
@@ -39,6 +40,54 @@ private enum QEMUPath {
             return (qemu, fw, efi)
         }
         return nil
+    }
+}
+
+// MARK: - Auto-detected host capabilities
+//
+// Earlier builds hard-coded -smp 8, -m 16384 and a 1920x1080 OpenCore
+// framebuffer. On a machine with less RAM, or a laptop screen below 1080p,
+// QEMU either refuses to start or opens a window outside the visible area.
+// Detect the real host once per session and derive safe values instead.
+struct HostCaps {
+    let logicalCPU: Int
+    let memoryMB: Int
+    let width: Int
+    let height: Int
+    let translated: Bool
+    let summary: String
+
+    static func detect() -> HostCaps {
+        var mem: UInt64 = 0
+        var memLen = MemoryLayout<UInt64>.size
+        let memOK = sysctlbyname("hw.memsize", &mem, &memLen, nil, 0) == 0
+        let totalMB = memOK ? Int(mem / (1024 * 1024)) : 4096
+        // TCG emulation is memory-hungry but never needs more than half the
+        // host RAM; keep at least 2 GB so OpenCanopy has room to render.
+        let vmMB = max(2048, min(totalMB / 2, 8192))
+
+        let cpu = max(2, min(ProcessInfo.processInfo.processorCount, 8))
+
+        // Fit the framebuffer inside the visible screen with a small margin,
+        // round down to even numbers and keep 16:9. Some OVMF modes dislike
+        // odd dimensions, and a 1080p framebuffer overflows a 1366x768 panel.
+        let f = NSScreen.main?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1280, height: 720)
+        var w = max(800, min(Int(f.width) - 80, 1920)) / 2 * 2
+        var h = max(600, min(Int(f.height) - 100, 1080)) / 2 * 2
+        if w * 9 > h * 16 { w = h * 16 / 9 / 2 * 2 }
+        else { h = w * 9 / 16 / 2 * 2 }
+
+        // A x86_64 binary on Apple Silicon runs through Rosetta 2. Software
+        // emulation still works there, but flag it so the UI can explain why
+        // the window is slow instead of looking like a hang.
+        var tr: Int32 = 0
+        var trLen = MemoryLayout<Int32>.size
+        let translated = sysctlbyname("sysctl.proc_translated", &tr, &trLen, nil, 0) == 0 && tr == 1
+
+        let summary = "\(cpu) 核 · \(vmMB / 1024) GB · \(w)×\(h)"
+            + (translated ? " · Rosetta 转译（偏慢属正常）" : "")
+        return HostCaps(logicalCPU: cpu, memoryMB: vmMB, width: w, height: h,
+                        translated: translated, summary: summary)
     }
 }
 
@@ -109,6 +158,8 @@ struct QEMUBootPrepared {
     let serialLog: URL
     let stderrLog: URL
     let monitorSocket: String
+    let caps: HostCaps
+    let windowsDisk: URL
 }
 
 final class QEMUBootSession {
@@ -127,6 +178,20 @@ final class QEMUBootSession {
         let work = Paths.scratch.appendingPathComponent("qemu_\(UUID().uuidString)",
                                                         isDirectory: true)
         try qemuCopyDir(from: res.efiBase, to: work)
+
+        // OpenCore 每个文件系统只注册一个 predefined 启动项：同一个 FAT 卷里
+        // 先找到 macOS 的 boot.efi 后就不会再看 Windows 的 bootmgfw.efi。
+        // 因此 EFI 盘放 macOS 占位，另挂一块独立 FAT 盘放 Windows 占位，
+        // 两个条目都能出现在 OpenCanopy 里，主题的 Apple/Windows 图标才会显示。
+        let bootEFI = work.appendingPathComponent("EFI/BOOT/BOOTx64.efi")
+        let macBoot = work.appendingPathComponent("System/Library/CoreServices/boot.efi")
+        if fm.fileExists(atPath: bootEFI.path) {
+            try qemuCopyFile(from: bootEFI, to: macBoot)
+        }
+        let winDisk = work.deletingLastPathComponent()
+            .appendingPathComponent("qemu_win_\(UUID().uuidString)", isDirectory: true)
+        let winLoader = winDisk.appendingPathComponent("EFI/Microsoft/Boot/bootmgfw.efi")
+        try qemuCopyFile(from: bootEFI, to: winLoader)
 
         let cfg = work.appendingPathComponent("EFI/OC/config.plist")
         guard let cfgData = try? Data(contentsOf: cfg),
@@ -149,8 +214,10 @@ final class QEMUBootSession {
         var uefi = plist["UEFI"] as? [String: Any] ?? [:]
         var output = uefi["Output"] as? [String: Any] ?? [:]
         // The stock VM config uses Resolution=Max, which makes OpenCanopy pick
-        // 2560x1600 and opens a QEMU window larger than a 1080p host screen.
-        output["Resolution"] = "1920x1080"
+        // 2560x1600 and opens a QEMU window larger than the host screen.
+        // Derive from the current display so a 768p laptop is not overflowed.
+        let caps = HostCaps.detect()
+        output["Resolution"] = "\(caps.width)x\(caps.height)"
         uefi["Output"] = output
         var audio = uefi["Audio"] as? [String: Any] ?? [:]
         audio["AudioSupport"] = true
@@ -230,7 +297,8 @@ final class QEMUBootSession {
         return QEMUBootPrepared(themeName: theme.name, variant: target.config,
                                 qemu: res.qemu, firmware: res.firmware, workDir: work,
                                 serialLog: serial, stderrLog: stderr,
-                                monitorSocket: monitor)
+                                monitorSocket: monitor, caps: caps,
+                                windowsDisk: winDisk)
     }
 
     init(prepared: QEMUBootPrepared) throws {
@@ -242,10 +310,11 @@ final class QEMUBootSession {
             "-name", "OC Theme Studio - \(prepared.themeName)",
             "-machine", "q35,accel=tcg",
             "-cpu", "max",
-            "-smp", "8,sockets=1,cores=8,threads=1",
-            "-m", "16384",
+            "-smp", "\(prepared.caps.logicalCPU),sockets=1,cores=\(prepared.caps.logicalCPU),threads=1",
+            "-m", "\(prepared.caps.memoryMB)",
             "-drive", "if=pflash,format=raw,unit=0,file=\(prepared.firmware.path),readonly=on",
             "-drive", "file=fat:rw:\(prepared.workDir.path),format=raw,if=ide,index=0,media=disk",
+            "-drive", "file=fat:rw:\(prepared.windowsDisk.path),format=raw,if=ide,index=1,media=disk",
             "-boot", "order=d",
             "-audiodev", "\(audio),id=audio0",
             "-serial", "file:\(prepared.serialLog.path)",
@@ -357,7 +426,7 @@ final class QEMUBootView: NSView {
 
 final class QEMUBootWindowController: NSWindowController, NSWindowDelegate, EmbeddablePanel {
     private let bootView: QEMUBootView
-    private let theme: Theme?
+    private var theme: Theme?
     private var session: QEMUBootSession?
     private var busy = false
     var onClosed: (() -> Void)?
@@ -395,6 +464,23 @@ final class QEMUBootWindowController: NSWindowController, NSWindowDelegate, Embe
         view.dirBtn.action = #selector(openDir)
     }
     required init?(coder: NSCoder) { fatalError("init(coder:) unsupported") }
+
+    /// 主界面换主题后再打开 QEMU 面板时，面板必须改用当前选中的主题。
+    /// 已经启动的 QEMU 不能热替换资源；这里只更新待启动主题，停止后重新启动生效。
+    func updateTheme(_ theme: Theme?) {
+        let changed = self.theme?.id != theme?.id || self.theme?.name != theme?.name
+        self.theme = theme
+        let name = theme?.name ?? "未选择主题"
+        bootView.themeLine.stringValue = "主题：\(name)"
+        guard changed else { return }
+        if session != nil || busy {
+            setStatus("QEMU 会话未切换",
+                      detail: "面板已记录「\(name)」。请先停止当前 QEMU，再重新启动以使用新主题。")
+        } else {
+            setStatus("主题已切换",
+                      detail: "下次启动 QEMU 会使用「\(name)」的已保存资源准备临时 EFI。")
+        }
+    }
 
     func showBoot() {
         // 内嵌时由主窗口负责显示，这里只负责真正启动 QEMU。
@@ -438,7 +524,9 @@ final class QEMUBootWindowController: NSWindowController, NSWindowDelegate, Embe
                                        busy: false)
                     }
                     self.setStatus("QEMU 已启动",
-                                   detail: "变体：\(prepared.variant)\n"
+                                   detail: "自动识别配置：\(prepared.caps.summary)\n"
+                                     + "启动项：macOS / Windows / 工具项\n"
+                                     + "变体：\(prepared.variant)\n"
                                      + "QEMU 窗口已单独打开。用方向键选择、Enter 启动、Esc 返回。\n"
                                      + "日志：\(prepared.serialLog.path)\n"
                                      + "临时 EFI：\(prepared.workDir.path)",

@@ -11,18 +11,18 @@ import UniformTypeIdentifiers
 
 enum Design {
 
-    /// Typography scale. Values match the old literals so adoption is visually
-    /// neutral; new code should use these names instead of raw point sizes.
+    /// Typography scale. Refreshed to a calmer, more legible tool-like scale:
+    /// small text is no longer microscopic and headings have real hierarchy.
     enum Font {
-        static let micro: CGFloat = 9.5
-        static let caption: CGFloat = 10
-        static let captionStrong: CGFloat = 10.5
-        static let small: CGFloat = 11
-        static let smallStrong: CGFloat = 11.5
-        static let body: CGFloat = 12
-        static let bodyStrong: CGFloat = 12.5
-        static let title: CGFloat = 13
-        static let headline: CGFloat = 16
+        static let micro: CGFloat = 10
+        static let caption: CGFloat = 11
+        static let captionStrong: CGFloat = 11.5
+        static let small: CGFloat = 12
+        static let smallStrong: CGFloat = 12.5
+        static let body: CGFloat = 13
+        static let bodyStrong: CGFloat = 13.5
+        static let title: CGFloat = 15
+        static let headline: CGFloat = 19
 
         static func regular(_ size: CGFloat = body) -> NSFont {
             .systemFont(ofSize: size)
@@ -38,25 +38,25 @@ enum Design {
         }
     }
 
-    /// Spacing scale used by form/card/toolbar layouts.
+    /// Spacing scale used by form/card/toolbar layouts. More generous than the
+    /// original 4pt rhythm so panels no longer feel compressed.
     enum Space {
-        static let xs: CGFloat = 4
-        static let sm: CGFloat = 8
-        static let md: CGFloat = 10
-        static let lg: CGFloat = 12
-        static let xl: CGFloat = 14
-        static let xxl: CGFloat = 20
+        static let xs: CGFloat = 6
+        static let sm: CGFloat = 10
+        static let md: CGFloat = 14
+        static let lg: CGFloat = 18
+        static let xl: CGFloat = 22
+        static let xxl: CGFloat = 28
     }
 
-    /// Corner radii. Old literals spanned 3...12; these are the canonical
-    /// buckets. Values stay within the original range to avoid visual jumps.
+    /// Corner radii. Slightly rounder, still restrained and native-looking.
     enum Radius {
-        static let badge: CGFloat = 4
-        static let thumb: CGFloat = 5
-        static let control: CGFloat = 6
-        static let table: CGFloat = 7
-        static let card: CGFloat = 8
-        static let panel: CGFloat = 12
+        static let badge: CGFloat = 6
+        static let thumb: CGFloat = 8
+        static let control: CGFloat = 8
+        static let table: CGFloat = 10
+        static let card: CGFloat = 12
+        static let panel: CGFloat = 16
     }
 
     /// Semantic colours for native chrome. Dynamic colours follow the system
@@ -67,8 +67,10 @@ enum Design {
         static let textTertiary = NSColor.tertiaryLabelColor
         static let background = NSColor.windowBackgroundColor
         static let surface = NSColor.controlBackgroundColor
+        static let canvas = NSColor(calibratedWhite: 0.14, alpha: 1)
         static let separator = NSColor.separatorColor
         static let accent = NSColor.controlAccentColor
+        static var accentSoft: NSColor { NSColor.controlAccentColor.withAlphaComponent(0.14) }
         static let success = NSColor.systemGreen
         static let warning = NSColor.systemOrange
         static let danger = NSColor.systemRed
