@@ -322,6 +322,8 @@ final class EFIColumnView: NSView {
     let chimeOnBtn = UI.button("开启 · 每次响")
     let chimeAutoBtn = UI.button("跟随系统")
     let chimeOffBtn = UI.button("关闭")
+    let chimeReplaceBtn = UI.button("更换音效…")
+    let chimeResetBtn = UI.button("恢复默认音效")
 
     let optSection = UI.section("应用选项")
     let replaceChk = UI.checkbox("清空目标变体目录（保留其他主题）", on: true)
@@ -352,7 +354,7 @@ final class EFIColumnView: NSView {
         canopyHint.lineBreakMode = .byWordWrapping
         canopyHint.maximumNumberOfLines = 3
         chimeState.lineBreakMode = .byWordWrapping
-        chimeState.maximumNumberOfLines = 3
+        chimeState.maximumNumberOfLines = 4
         applyHint.lineBreakMode = .byWordWrapping
         applyHint.maximumNumberOfLines = 3
         applyProgress.style = .bar
@@ -380,8 +382,9 @@ final class EFIColumnView: NSView {
         d.add(canopyHint, height: 32)
         d.add(UI.hLine(), height: 1)
         d.add(chimeSection, height: 18)
-        d.add(chimeState, height: 46)
+        d.add(chimeState, height: 58)
         d.add(ButtonRowN([chimeOnBtn, chimeAutoBtn, chimeOffBtn]), height: 30)
+        d.add(ButtonRowN([chimeReplaceBtn, chimeResetBtn]), height: 30)
         d.add(UI.hLine(), height: 1)
         d.add(optSection, height: 18)
         d.add(replaceChk, height: 22)
@@ -744,7 +747,9 @@ final class MainWindowController: NSWindowController, NSTableViewDataSource,
                          (e.restoreBtn, #selector(confirmRestore)),
                          (e.chimeOnBtn, #selector(setChimeOn)),
                          (e.chimeAutoBtn, #selector(setChimeAuto)),
-                         (e.chimeOffBtn, #selector(setChimeOff))] as [(NSButton, Selector)] {
+                         (e.chimeOffBtn, #selector(setChimeOff)),
+                         (e.chimeReplaceBtn, #selector(replaceBootChime)),
+                         (e.chimeResetBtn, #selector(resetBootChime))] as [(NSButton, Selector)] {
             b.target = self; b.action = sel
         }
 
@@ -1865,6 +1870,8 @@ final class MainWindowController: NSWindowController, NSTableViewDataSource,
         e.chimeOnBtn.isEnabled = chimeReady
         e.chimeAutoBtn.isEnabled = chimeReady
         e.chimeOffBtn.isEnabled = chimeReady
+        e.chimeReplaceBtn.isEnabled = chimeReady
+        e.chimeResetBtn.isEnabled = chimeReady
         let l = root.library
         l.deleteBtn.isEnabled = !busy && selectedTheme != nil
         l.editBtn.isEnabled = !busy && selectedTheme != nil
@@ -1949,6 +1956,64 @@ final class MainWindowController: NSWindowController, NSTableViewDataSource,
     @objc private func setChimeOn() { applyChime(mode: "on", label: "开启 · 每次启动必响") }
     @objc private func setChimeAuto() { applyChime(mode: "auto", label: "跟随系统设置") }
     @objc private func setChimeOff() { applyChime(mode: "off", label: "关闭") }
+
+    @objc private func replaceBootChime() {
+        guard let p = selectedPartition, p.mounted else {
+            notify("未选择 EFI 分区", "请先在 EFI 分区列表里选中并挂载目标分区。", critical: true)
+            return
+        }
+        let panel = NSOpenPanel()
+        panel.message = "选择开机音效文件（WAV / MP3 / AIFF / M4A 等，会统一转成 44.1kHz 16-bit PCM WAV）"
+        Design.FileType.allow(["wav", "mp3", "aiff", "aif", "m4a", "caf", "flac"], on: panel)
+        panel.canChooseDirectories = false
+        panel.allowsMultipleSelection = false
+        panel.beginSheetModal(for: window!) { [weak self] resp in
+            guard resp == .OK, let url = panel.url else { return }
+            guard let self = self else { return }
+            self.confirmBootChimeFile(url, on: p)
+        }
+    }
+
+    @objc private func resetBootChime() {
+        guard let p = selectedPartition, p.mounted else {
+            notify("未选择 EFI 分区", "请先在 EFI 分区列表里选中并挂载目标分区。", critical: true)
+            return
+        }
+        guard let url = EFIActions.defaultBootChimeURL() else {
+            notify("找不到默认音效", "App 内置的默认开机音效资源缺失。你可以用「更换音效…」选择自己的 WAV 文件。", critical: true)
+            return
+        }
+        confirmBootChimeFile(url, on: p, isDefault: true)
+    }
+
+    private func confirmBootChimeFile(_ source: URL, on p: EFIPartition, isDefault: Bool = false) {
+        let name = isDefault ? "内置默认音效" : "「\(source.lastPathComponent)」"
+        confirm(isDefault ? "恢复默认开机音效" : "更换开机音效",
+                "将把\(name)写入 \(p.device) 的 EFI/OC/Resources/Audio/OCEFIAudio_VoiceOver_Boot.wav，并开启 AudioSupport / PlayChime。\n原有的 mp3 与旧目录 Sound 里的同名音效会被清掉，避免 OpenCore 仍播放旧声音。\n写入前会自动备份 Resources 与 config.plist，可在备份列表一键恢复。此操作需要管理员密码。",
+                ok: isDefault ? "恢复默认" : "更换音效", danger: true) {
+            self.runBusy("正在写入开机音效…", {
+                var exp = EFIWriteExpectation()
+                exp.files = ["Resources/Audio/OCEFIAudio_VoiceOver_Boot.wav"]
+                exp.plist["UEFI.Audio.AudioSupport"] = "true"
+                exp.plist["UEFI.Audio.PlayChime"] = "Enabled"
+                return EFIWriteCoordinator.perform(operation: .bootChime,
+                                                   device: p.device, mount: p.mountPoint,
+                                                   expectation: exp) {
+                    EFIActions.installBootChime(from: source, device: p.device,
+                                                mount: p.mountPoint)
+                }
+            }) { (r: ActionResult) in
+                if r.ok {
+                    self.notify(isDefault ? "默认音效已恢复" : "开机音效已更换", r.message)
+                    self.reloadBackups()
+                } else {
+                    self.notify("写入失败", r.message, critical: true)
+                }
+                self.refreshInspect()
+                self.root.statusBar.set(r.ok ? "开机音效已写入" : r.message, busy: false)
+            }
+        }
+    }
 
     @objc private func mountEFI() {
         guard let p = selectedPartition else { return }

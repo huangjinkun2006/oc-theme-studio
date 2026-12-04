@@ -169,6 +169,37 @@ func validateBootChimeMP3(_ url: URL) -> (ok: Bool, detail: String) {
     return (true, "MP3 \(data.count) 字节（基础头校验通过）")
 }
 
+/// Normalise a user-selected audio file to the single WAV name OpenCore reads.
+/// Everything becomes 16-bit PCM / 44.1 kHz / stereo: OpenCore prefers .mp3,
+/// so leaving a stale mp3 next to a new wav would silently play the old sound.
+private func prepareBootChimeWAV(from source: URL) -> (url: URL?, tempDir: URL?, detail: String) {
+    guard efiIsFile(source) else { return (nil, nil, "找不到所选的音频文件") }
+    if source.pathExtension.lowercased() == "wav" {
+        let v = validateBootChimeWAV(source)
+        guard v.ok else { return (nil, nil, "WAV 校验失败：\(v.detail)") }
+        return (source, nil, v.detail)
+    }
+    Paths.ensure()
+    let dir = Paths.scratch.appendingPathComponent("chime-convert-\(UUID().uuidString)", isDirectory: true)
+    do {
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let dst = dir.appendingPathComponent("OCEFIAudio_VoiceOver_Boot.wav")
+        let conv = shellRun("/usr/bin/afconvert",
+                            ["-f", "WAVE", "-d", "LEI16@44100", "-c", "2", source.path, dst.path],
+                            timeout: 180)
+        guard conv.ok else {
+            let msg = (conv.err.isEmpty ? conv.out : conv.err)
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            return (nil, dir, "音频转换失败：\(msg.isEmpty ? "afconvert 返回非零" : msg)")
+        }
+        let v = validateBootChimeWAV(dst)
+        guard v.ok else { return (nil, dir, "转换后的 WAV 校验失败：\(v.detail)") }
+        return (dst, dir, "已转换为 \(v.detail)")
+    } catch {
+        return (nil, dir, "创建临时目录失败：\(error.localizedDescription)")
+    }
+}
+
 /// Inspect `EFI/OC/Resources/Audio` using OpenCore's own lookup order.
 func inspectBootChimeAsset(in oc: URL) -> BootChimeAsset {
     let audio = oc.appendingPathComponent("Resources/Audio", isDirectory: true)
@@ -727,6 +758,19 @@ extension EFIInspect {
 
 enum EFIActions {
     private static let fm = FileManager.default
+
+    /// Bundled fallback used by "恢复默认音效". The QEMU base already ships a
+    /// known-good 48kHz/16-bit stereo chime, so no extra payload is needed.
+    static func defaultBootChimeURL() -> URL? {
+        let rel = "QEMU/efi-base/EFI/OC/Resources/Audio/OCEFIAudio_VoiceOver_Boot.wav"
+        if let root = Bundle.main.resourceURL {
+            let bundled = root.appendingPathComponent(rel)
+            if efiIsFile(bundled) { return bundled }
+        }
+        let dev = fm.homeDirectoryForCurrentUser
+            .appendingPathComponent("WorkBuddy AI/opencore主题/qemu-fa506iv/efi-base/EFI/OC/Resources/Audio/OCEFIAudio_VoiceOver_Boot.wav")
+        return efiIsFile(dev) ? dev : nil
+    }
 
     static func mount(device dev: String) -> ActionResult {
         guard validDevice(dev) else { return .fail("无效的分区标识") }
@@ -1680,6 +1724,88 @@ enum EFIActions {
             }
             return ActionResult(ok: true,
                                 message: label + "。已自动备份 config.plist，可一键恢复。回滚点：\(tx.rollback.path)" + hint,
+                                backupId: backup.id,
+                                inspect: fresh)
+        } catch {
+            return .fail(error.localizedDescription)
+        }
+    }
+
+    /// Replace OpenCore's boot chime from a user-selected audio file. The file
+    /// is normalised to the one WAV name OpenCore reads, stale mp3/legacy Sound
+    /// copies are removed, and AudioSupport/PlayChime are switched on so the
+    /// new sound is actually used. Resources + config are staged and swapped
+    /// through the same transactional writer as theme apply, so the existing
+    /// backup list can restore the previous sound exactly.
+    static func installBootChime(from source: URL, device dev: String, mount: String) -> ActionResult {
+        let prepared = prepareBootChimeWAV(from: source)
+        guard let wav = prepared.url else { return .fail(prepared.detail) }
+        defer { if let d = prepared.tempDir { try? fm.removeItem(at: d) } }
+        do {
+            let mp = try verify(device: dev, mount: mount)
+            let oc = URL(fileURLWithPath: mp).appendingPathComponent("EFI/OC", isDirectory: true)
+            let cfg = oc.appendingPathComponent("config.plist")
+            guard efiIsDir(oc), efiIsFile(cfg) else {
+                return .fail("该分区缺少 EFI/OC/config.plist")
+            }
+            try assertVaultSafe(oc: oc)
+            guard let data = try? Data(contentsOf: cfg), var pl = plistRead(data) else {
+                return .fail("config.plist 无法解析，已中止")
+            }
+            var uefi = asDict(pl["UEFI"])
+            var audio = asDict(uefi["Audio"])
+            audio["AudioSupport"] = true
+            audio["PlayChime"] = "Enabled"
+            if audio["AudioOutMask"] == nil { audio["AudioOutMask"] = 1 }
+            if audio["AudioCodec"] == nil { audio["AudioCodec"] = 0 }
+            var dxeEnabledNow = false
+            if efiIsFile(oc.appendingPathComponent("Drivers/AudioDxe.efi")) {
+                dxeEnabledNow = enableAudioDxeDriver(in: &pl)
+                uefi = asDict(pl["UEFI"])
+            }
+            uefi["Audio"] = audio
+            pl["UEFI"] = uefi
+
+            let backup = try makeBackup(oc: oc, device: dev, mount: mp,
+                                        theme: "更换开机音效前快照",
+                                        suffix: "chime")
+            Paths.ensure()
+            let stageRoot = Paths.scratch.appendingPathComponent("chime-stage-\(UUID().uuidString)", isDirectory: true)
+            defer { try? fm.removeItem(at: stageRoot) }
+            let stageCur = stageRoot.appendingPathComponent("current", isDirectory: true)
+            try fm.createDirectory(at: stageCur, withIntermediateDirectories: true)
+            let currentRes = oc.appendingPathComponent("Resources", isDirectory: true)
+            if efiIsDir(currentRes) { try copyTree(currentRes, stageCur) }
+
+            let stageAudio = stageCur.appendingPathComponent("Audio", isDirectory: true)
+            try fm.createDirectory(at: stageAudio, withIntermediateDirectories: true)
+            let dstWav = stageAudio.appendingPathComponent("OCEFIAudio_VoiceOver_Boot.wav")
+            if efiIsFile(dstWav) { try? fm.removeItem(at: dstWav) }
+            try fm.copyItem(at: wav, to: dstWav)
+            try? fm.removeItem(at: stageAudio.appendingPathComponent("OCEFIAudio_VoiceOver_Boot.mp3"))
+            for ext in ["wav", "mp3"] {
+                try? fm.removeItem(at: stageCur.appendingPathComponent("Sound/OCEFIAudio_VoiceOver_Boot.\(ext)"))
+            }
+
+            let stagedCfg = try PropertyListSerialization.data(fromPropertyList: pl,
+                                                               format: .xml, options: 0)
+            let tmpCfg = Paths.scratch.appendingPathComponent("chime-audio-config-\(UUID().uuidString).plist")
+            try stagedCfg.write(to: tmpCfg)
+            defer { try? fm.removeItem(at: tmpCfg) }
+
+            let tx = transactionalWriteLines(oc: oc, mount: mp,
+                                              baseResources: stageCur, overlay: nil,
+                                              config: tmpCfg, replaceResources: true)
+            let done = runEFIWrite(tx.lines, mount: mp)
+            guard done.ok else {
+                return ActionResult(ok: false, message: done.message, backupId: backup.id)
+            }
+            let fresh = try? EFIInspect.inspect(mount: mp)
+            var hint = dxeEnabledNow ? "\n\n已自动在 UEFI → Drivers 启用 AudioDxe.efi（驱动文件本来就在 EFI 里）。" : ""
+            if let advice = fresh?.audioAdvice, !advice.isEmpty { hint += "\n\n注意：\(advice)" }
+            let sourceNote = wav == source ? "使用原始 WAV" : "已统一转换为 44.1kHz / 16-bit 立体声 WAV"
+            return ActionResult(ok: true,
+                                message: "已更换开机音效：\(prepared.detail)（\(sourceNote)）。\n已开启 AudioSupport / PlayChime，并自动备份 Resources 与 config.plist，可在备份列表一键恢复。回滚点：\(tx.rollback.path)\(hint)",
                                 backupId: backup.id,
                                 inspect: fresh)
         } catch {
