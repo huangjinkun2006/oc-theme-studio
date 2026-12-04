@@ -69,6 +69,33 @@ enum UI {
               weight: .semibold, color: Design.Color.textSecondary)
     }
 
+    /// Slightly stronger section heading for the dense EFI/right-hand panel.
+    /// Keeps the native look but gives each group a clear entry point.
+    static func panelSection(_ text: String) -> NSTextField {
+        let f = PanelSectionLabel(frame: .zero)
+        f.cell = AccentBarCell(textCell: text)
+        f.stringValue = text
+        f.font = Design.Font.semibold(Design.Font.smallStrong)
+        f.textColor = Design.Color.accent
+        f.lineBreakMode = .byTruncatingTail
+        f.isSelectable = false
+        return f
+    }
+
+    /// Status block for the right-hand EFI column. The rounded surface and
+    /// padding are drawn by StatusPanelLabel; callers can still use the
+    /// standard NSTextField API (`stringValue`, lineBreakMode, …).
+    static func statusPanel(_ text: String, size: CGFloat = Design.Font.smallStrong,
+                            color: NSColor = Design.Color.textSecondary) -> NSTextField {
+        let f = StatusPanelLabel(text)
+        f.font = Design.Font.regular(size)
+        f.textColor = color
+        f.lineBreakMode = .byWordWrapping
+        f.maximumNumberOfLines = 0
+        f.isSelectable = false
+        return f
+    }
+
     static func button(_ title: String, height: CGFloat = 30,
                        accent: Bool = false) -> NSButton {
         let b = NSButton(title: title, target: nil, action: nil)
@@ -82,6 +109,20 @@ enum UI {
             b.keyEquivalent = "\r"
         }
         return b
+    }
+
+    /// Quiet secondary button used across all three columns. Keeps native
+    /// accessibility/keyboard behaviour, but replaces the default grey bezel
+    /// with a restrained surface + hairline border so the UI reads as one set.
+    static func soften(_ b: NSButton, fontSize: CGFloat = Design.Font.small) {
+        b.isBordered = false
+        b.wantsLayer = true
+        b.layer?.backgroundColor = Design.Color.surface.cgColor
+        b.layer?.cornerRadius = Design.Radius.control
+        b.layer?.borderWidth = 1
+        b.layer?.borderColor = Design.Color.separator.withAlphaComponent(0.8).cgColor
+        b.contentTintColor = Design.Color.text
+        b.font = .systemFont(ofSize: fontSize, weight: .medium)
     }
 
     static func checkbox(_ title: String, on: Bool = true) -> NSButton {
@@ -113,6 +154,27 @@ enum UI {
         return box
     }
 
+    /// Shared elevated-surface treatment for the modern card layout. Keeps a
+    /// hairline edge so cards stay readable in both light and dark appearance.
+    static func surface(_ view: NSView, radius: CGFloat = Design.Radius.card) {
+        view.wantsLayer = true
+        view.layer?.backgroundColor = Design.Color.background.cgColor
+        view.layer?.cornerRadius = radius
+        view.layer?.borderWidth = 1
+        view.layer?.borderColor = Design.Color.separator.withAlphaComponent(0.8).cgColor
+    }
+
+    /// Adds an SF Symbol to a button without changing its target/action. Used
+    /// for the two primary actions where an icon actually clarifies the label.
+    static func symbol(_ name: String, on button: NSButton, size: CGFloat = 14) {
+        guard let image = NSImage(systemSymbolName: name, accessibilityDescription: nil)
+        else { return }
+        image.size = NSSize(width: size, height: size)
+        button.image = image
+        button.imagePosition = .imageLeading
+        button.imageScaling = .scaleProportionallyUpOrDown
+    }
+
     static func hLine() -> NSView {
         let v = NSView()
         v.wantsLayer = true
@@ -128,6 +190,124 @@ enum UI {
         f.layer?.backgroundColor = color.withAlphaComponent(0.14).cgColor
         f.layer?.cornerRadius = Design.Radius.badge
         return f
+    }
+}
+
+/// NSTextFieldCell that draws a short accent bar before the title. Used only
+/// by the dense right-hand EFI panel for clear group entry points.
+final class AccentBarCell: NSTextFieldCell {
+    override func draw(withFrame frame: NSRect, in controlView: NSView) {
+        let h = max(1, frame.height - 6)
+        let bar = NSBezierPath(roundedRect: NSRect(x: frame.minX + 1,
+                                                   y: frame.minY + 3,
+                                                   width: 3, height: h),
+                               xRadius: 1.5, yRadius: 1.5)
+        Design.Color.accent.setFill()
+        bar.fill()
+        super.draw(withFrame: NSRect(x: frame.minX + 11, y: frame.minY,
+                                     width: max(10, frame.width - 11), height: frame.height),
+                   in: controlView)
+    }
+}
+
+/// Text cell with real inner padding, so status paragraphs do not touch the
+/// rounded panel edge.
+final class InsetTextFieldCell: NSTextFieldCell {
+    var inset = NSSize(width: 10, height: 7)
+    override func drawingRect(forBounds rect: NSRect) -> NSRect {
+        rect.insetBy(dx: inset.width, dy: inset.height)
+    }
+    override func titleRect(forBounds rect: NSRect) -> NSRect {
+        drawingRect(forBounds: rect)
+    }
+}
+
+final class PanelSectionLabel: NSTextField {
+    override init(frame frameRect: NSRect) { super.init(frame: frameRect) }
+    required init?(coder: NSCoder) { fatalError("init(coder:) unsupported") }
+}
+
+/// Status text with a subtle rounded surface and padding. Kept as an
+/// NSTextField subclass so existing `.stringValue` call sites keep working.
+final class StatusPanelLabel: NSTextField {
+    convenience init(_ text: String) {
+        self.init(frame: .zero)
+        stringValue = text
+    }
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        drawsBackground = false
+        isBezeled = false
+        wantsLayer = true
+        layer?.backgroundColor = Design.Color.surface.cgColor
+        layer?.cornerRadius = Design.Radius.card
+        layer?.borderWidth = 1
+        layer?.borderColor = Design.Color.separator.withAlphaComponent(0.75).cgColor
+        cell = InsetTextFieldCell(textCell: "")
+    }
+    required init?(coder: NSCoder) { fatalError("init(coder:) unsupported") }
+}
+
+/// Plain container with top-down coordinate math, matching FormDocView.
+final class FlippedContainerView: NSView {
+    override var isFlipped: Bool { true }
+}
+
+/// One titled card inside a scrolling column. Replaces the old "bare label +
+/// divider" rhythm in the right column with a consistent grouped layout; the
+/// callers still hand in their existing controls, so targets/actions are
+/// untouched.
+final class PanelGroupView: NSView {
+    override var isFlipped: Bool { true }
+
+    let titleF: NSTextField
+    private let surface = NSView()
+    private var rows: [(view: NSView, height: CGFloat)] = []
+
+    var spacing: CGFloat = 8
+    var inset: CGFloat = 10
+    var headerHeight: CGFloat = 24
+
+    init(title: String) {
+        titleF = UI.panelSection(title)
+        super.init(frame: .zero)
+        commonInit()
+    }
+
+    /// Lets a caller keep its own label reference (used by the backup counter).
+    init(titleView: NSTextField) {
+        titleF = titleView
+        super.init(frame: .zero)
+        commonInit()
+    }
+
+    private func commonInit() {
+        UI.surface(surface)
+        addSubview(titleF)
+        addSubview(surface)
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) unsupported") }
+
+    func add(_ view: NSView, height: CGFloat) {
+        rows.append((view, height))
+        surface.addSubview(view)
+    }
+
+    override func layout() {
+        super.layout()
+        titleF.frame = NSRect(x: inset, y: 2,
+                              width: max(10, bounds.width - inset * 2), height: 18)
+        let top = headerHeight
+        surface.frame = NSRect(x: 0, y: top, width: bounds.width,
+                               height: max(0, bounds.height - top))
+        var y = inset
+        for row in rows where !row.view.isHidden {
+            row.view.frame = NSRect(x: inset, y: y,
+                                    width: max(10, surface.bounds.width - inset * 2),
+                                    height: row.height)
+            y += row.height + spacing
+        }
     }
 }
 

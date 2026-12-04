@@ -55,8 +55,10 @@ final class SidebarView: NSView {
     override var isFlipped: Bool { true }
 
     private let brand = NSImageView()
-    private let titleF = UI.label("快捷入口", size: Design.Font.caption,
+    private let titleF = UI.label("工作台", size: Design.Font.caption,
+                                  weight: .semibold,
                                   color: Design.Color.textSecondary, align: .center)
+    private let railDivider = NSView()
 
     let assetsBtn = SidebarButton(symbol: "photo.on.rectangle", title: "素材库")
     let bootSimBtn = SidebarButton(symbol: "play.rectangle", title: "QEMU",
@@ -76,7 +78,12 @@ final class SidebarView: NSView {
         layer?.backgroundColor = Design.Color.surface.cgColor
         brand.image = NSApp.applicationIconImage
         brand.imageScaling = .scaleProportionallyUpOrDown
-        for v in [brand, titleF] as [NSView] { addSubview(v) }
+        brand.wantsLayer = true
+        brand.layer?.cornerRadius = Design.Radius.control
+        brand.layer?.masksToBounds = true
+        railDivider.wantsLayer = true
+        railDivider.layer?.backgroundColor = Design.Color.separator.cgColor
+        for v in [brand, titleF, railDivider] as [NSView] { addSubview(v) }
         for b in buttons { addSubview(b) }
     }
     required init?(coder: NSCoder) { fatalError("init(coder:) unsupported") }
@@ -92,8 +99,9 @@ final class SidebarView: NSView {
     override func layout() {
         super.layout()
         let w = bounds.width
-        brand.frame = NSRect(x: (w - 32) / 2, y: 20, width: 32, height: 32)
-        titleF.frame = NSRect(x: 4, y: 60, width: w - 8, height: 16)
+        brand.frame = NSRect(x: (w - 32) / 2, y: 18, width: 32, height: 32)
+        titleF.frame = NSRect(x: 4, y: 58, width: w - 8, height: 16)
+        railDivider.frame = NSRect(x: 10, y: 81, width: w - 20, height: 1)
         // isFlipped, so y grows downwards; buttons stack from the title down.
         let bw: CGFloat = w - 16
         let bh: CGFloat = 54
@@ -192,18 +200,20 @@ final class SidebarButton: NSControl {
 
 final class LibraryColumnView: NSView {
     override var isFlipped: Bool { true }
-    let header = UI.section("主题库")
-    let importBtn = UI.button("＋ 导入主题包", height: 28, accent: true)
-    let deleteBtn = UI.button("－ 删除", height: 26)
-    let editBtn = UI.button("✎ 编辑", height: 26)
-    let newBtn = UI.button("＋ 新建", height: 26)
-    let renameBtn = UI.button("✎ 重命名", height: 26)
-    let repairBtn = UI.button("⟳ 修复目录", height: 26)
+    let header = UI.panelSection("主题库")
+    let importBtn = UI.button("导入主题包", height: 28, accent: true)
+    let deleteBtn = UI.button("删除", height: 26)
+    let editBtn = UI.button("编辑", height: 26)
+    let newBtn = UI.button("新建", height: 26)
+    let renameBtn = UI.button("重命名", height: 26)
+    let repairBtn = UI.button("修复目录", height: 26)
     let bootBtn = UI.button("识别启动项", height: 26)
-    let icnsBtn = UI.button("⇄ 转 ICNS", height: 26)
+    let icnsBtn = UI.button("转 ICNS", height: 26)
     let storeBtn = UI.button("上传到商店", height: 28)
     let moreBtn = UI.button("更多", height: 28)
     let aiBtn = UI.button("AI 一键生成主题", height: 30)
+    /// Flipped so the top-down frame math in `layout()` matches the column.
+    private let toolCard = FlippedContainerView()
     let scroll: NSScrollView
     let table: NSTableView
     let foot = UI.label("", size: Design.Font.caption, color: .secondaryLabelColor)
@@ -223,10 +233,21 @@ final class LibraryColumnView: NSView {
         aiBtn.bezelColor = Design.Color.accent
         aiBtn.contentTintColor = .white
         aiBtn.font = Design.Font.semibold(Design.Font.body)
-        for v in [header, importBtn, buttonsRow, buttonsRow2, buttonsRow3,
-                  buttonsRow4, aiBtn, scroll, foot, dropOverlay] as [NSView] {
-            addSubview(v)
+        UI.symbol("plus", on: importBtn)
+        UI.symbol("sparkles", on: aiBtn)
+        for b in [deleteBtn, editBtn, newBtn, renameBtn, repairBtn,
+                  bootBtn, icnsBtn, storeBtn, moreBtn] {
+            UI.soften(b)
         }
+        UI.surface(toolCard)
+        scroll.wantsLayer = true
+        scroll.layer?.cornerRadius = Design.Radius.table
+        scroll.layer?.borderWidth = 1
+        scroll.layer?.borderColor = Design.Color.separator.withAlphaComponent(0.8).cgColor
+        scroll.layer?.backgroundColor = NSColor.controlBackgroundColor.cgColor
+        for v in [toolCard, scroll, foot, dropOverlay] as [NSView] { addSubview(v) }
+        for v in [header, importBtn, buttonsRow, buttonsRow2, buttonsRow3,
+                  buttonsRow4, aiBtn] as [NSView] { toolCard.addSubview(v) }
         foot.lineBreakMode = .byWordWrapping
         foot.maximumNumberOfLines = 3
     }
@@ -238,17 +259,20 @@ final class LibraryColumnView: NSView {
         super.layout()
         let pad: CGFloat = 16
         let w = bounds.width - pad * 2
-        header.frame = NSRect(x: pad, y: 18, width: w, height: 18)
-        importBtn.frame = NSRect(x: pad, y: 44, width: w, height: 30)
-        buttonsRow.frame = NSRect(x: pad, y: 82, width: w, height: 28)
-        buttonsRow2.frame = NSRect(x: pad, y: 116, width: w, height: 28)
-        buttonsRow3.frame = NSRect(x: pad, y: 150, width: w, height: 28)
-        buttonsRow4.frame = NSRect(x: pad, y: 184, width: w, height: 28)
-        aiBtn.frame = NSRect(x: pad, y: 218, width: w, height: 30)
+        let cardH: CGFloat = 246
+        toolCard.frame = NSRect(x: pad, y: 14, width: w, height: cardH)
+        let innerW = max(10, toolCard.bounds.width - 24)
+        header.frame = NSRect(x: 12, y: 10, width: innerW, height: 18)
+        importBtn.frame = NSRect(x: 12, y: 34, width: innerW, height: 30)
+        buttonsRow.frame = NSRect(x: 12, y: 70, width: innerW, height: 28)
+        buttonsRow2.frame = NSRect(x: 12, y: 104, width: innerW, height: 28)
+        buttonsRow3.frame = NSRect(x: 12, y: 138, width: innerW, height: 28)
+        buttonsRow4.frame = NSRect(x: 12, y: 172, width: innerW, height: 28)
+        aiBtn.frame = NSRect(x: 12, y: 206, width: innerW, height: 30)
         foot.frame = NSRect(x: pad, y: bounds.height - 62, width: w, height: 48)
-        let tableTop: CGFloat = 256
+        let tableTop: CGFloat = 270
         let tableBottom = bounds.height - 72
-        scroll.frame = NSRect(x: pad - 2, y: tableTop, width: w + 4,
+        scroll.frame = NSRect(x: pad, y: tableTop, width: w,
                               height: max(60, tableBottom - tableTop))
         dropOverlay.frame = bounds
     }
@@ -256,27 +280,38 @@ final class LibraryColumnView: NSView {
 
 final class PreviewColumnView: NSView {
     override var isFlipped: Bool { true }
-    let header = UI.section("BOOT PICKER 预览")
+    let header = UI.panelSection("BOOT PICKER 预览")
     let aspectCtrl = NSSegmentedControl(labels: ["16:9", "16:10", "4:3"],
                                         trackingMode: .selectOne,
                                         target: nil, action: nil)
     let labelsChk = UI.checkbox("显示标签", on: true)
     let selectChk = UI.checkbox("选中框", on: true)
-    let designBtn = UI.button("✎ 可视化设计", height: 24)
+    let designBtn = UI.button("可视化设计", height: 24)
     let picker = BootPickerView()
     let titleF = UI.label("", size: 15, weight: .semibold)
     let statsF = UI.label("", size: 11, color: .secondaryLabelColor)
+    /// Flipped so controls stack from the top, like the rest of the column.
+    private let toolbar = FlippedContainerView()
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
-        for v in [header, aspectCtrl, labelsChk, selectChk, designBtn,
-                  picker, titleF, statsF] as [NSView] {
-            addSubview(v)
+        UI.surface(toolbar, radius: Design.Radius.table)
+        for v in [header, toolbar, picker, titleF, statsF] as [NSView] { addSubview(v) }
+        for v in [designBtn, aspectCtrl, labelsChk, selectChk] as [NSView] {
+            toolbar.addSubview(v)
         }
         aspectCtrl.selectedSegment = 0
         aspectCtrl.segmentStyle = .rounded
-        aspectCtrl.font = .systemFont(ofSize: 11)
+        aspectCtrl.font = Design.Font.regular(Design.Font.caption)
+        UI.soften(designBtn, fontSize: Design.Font.small)
+        labelsChk.font = Design.Font.regular(Design.Font.small)
+        selectChk.font = Design.Font.regular(Design.Font.small)
+        titleF.font = Design.Font.semibold(Design.Font.title + 2)
         picker.wantsLayer = true
+        picker.layer?.cornerRadius = Design.Radius.panel
+        picker.layer?.borderWidth = 1
+        picker.layer?.borderColor = Design.Color.separator.cgColor
+        picker.layer?.masksToBounds = true
     }
     required init?(coder: NSCoder) { fatalError("init(coder:) unsupported") }
 
@@ -284,15 +319,16 @@ final class PreviewColumnView: NSView {
         super.layout()
         let pad: CGFloat = 20
         let w = bounds.width - pad * 2
-        titleF.frame = NSRect(x: pad, y: 14, width: w * 0.54, height: 24)
-        header.frame = NSRect(x: pad, y: 42, width: w * 0.54, height: 16)
-        aspectCtrl.frame = NSRect(x: bounds.width - pad - 176, y: 14, width: 176, height: 26)
-        designBtn.frame = NSRect(x: bounds.width - pad - 176 - 10 - 128, y: 14,
-                                 width: 128, height: 26)
-        labelsChk.frame = NSRect(x: bounds.width - pad - 176, y: 46, width: 88, height: 22)
-        selectChk.frame = NSRect(x: bounds.width - pad - 88, y: 46, width: 88, height: 22)
+        titleF.frame = NSRect(x: pad, y: 12, width: w * 0.54, height: 24)
+        header.frame = NSRect(x: pad, y: 40, width: w * 0.54, height: 16)
+        toolbar.frame = NSRect(x: pad, y: 66, width: w, height: 64)
+        let innerW = toolbar.bounds.width
+        designBtn.frame = NSRect(x: 12, y: 8, width: 148, height: 26)
+        aspectCtrl.frame = NSRect(x: innerW - 188, y: 8, width: 176, height: 26)
+        labelsChk.frame = NSRect(x: 12, y: 38, width: 130, height: 22)
+        selectChk.frame = NSRect(x: 148, y: 38, width: 130, height: 22)
         statsF.frame = NSRect(x: pad, y: bounds.height - 30, width: w, height: 18)
-        let top: CGFloat = 74
+        let top: CGFloat = 142
         picker.frame = NSRect(x: 12, y: top, width: bounds.width - 24,
                               height: max(120, bounds.height - top - 40))
     }
@@ -302,7 +338,7 @@ final class EFIColumnView: NSView {
     override var isFlipped: Bool { true }
     let form = FormScroll()
 
-    let efiSection = UI.section("EFI 分区")
+    let efiGroup = PanelGroupView(title: "EFI 分区")
     let scanBtn = UI.button("重新扫描", height: 30)
     let efiScroll: NSScrollView
     let efiTable: NSTableView
@@ -311,21 +347,22 @@ final class EFIColumnView: NSView {
     let finderBtn = UI.button("在 Finder 打开")
     let loadCurrentBtn = UI.button("载入当前 OC 主题")
 
-    let ocSection = UI.section("OpenCore 状态")
-    let ocInfo = UI.label("", size: Design.Font.small)
+    let ocGroup = PanelGroupView(title: "OpenCore 状态")
+    let ocInfo = UI.statusPanel("", size: Design.Font.smallStrong, color: Design.Color.textSecondary)
     let canopyBtn = UI.button("安装 / 更新 OpenCanopy.efi 驱动", height: 30)
     let canopyHint = UI.label("从 OpenCore 同版本 RELEASE 包里选 X64/EFI/OC/Drivers/OpenCanopy.efi；会自动校验架构、启用驱动并备份。",
                               size: Design.Font.caption, color: .secondaryLabelColor)
 
-    let chimeSection = UI.section("开机音效（UEFI → Audio）")
-    let chimeState = UI.label("未选择 EFI 分区", size: Design.Font.small)
+    let chimeGroup = PanelGroupView(title: "开机音效")
+    let chimeState = UI.statusPanel("未选择 EFI 分区", size: Design.Font.smallStrong, color: Design.Color.textSecondary)
     let chimeOnBtn = UI.button("开启 · 每次响")
     let chimeAutoBtn = UI.button("跟随系统")
     let chimeOffBtn = UI.button("关闭")
     let chimeReplaceBtn = UI.button("更换音效…")
+    let chimePreviewBtn = UI.button("试听当前")
     let chimeResetBtn = UI.button("恢复默认音效")
 
-    let optSection = UI.section("应用选项")
+    let applyGroup = PanelGroupView(title: "应用选项")
     let replaceChk = UI.checkbox("清空目标变体目录（保留其他主题）", on: true)
     let pickerChk = UI.checkbox("启用 OpenCanopy（PickerMode = External）", on: true)
     let variantField = UI.field("PickerVariant（如 Acidanthera\\GoldenGate，留空自动）")
@@ -334,7 +371,8 @@ final class EFIColumnView: NSView {
     let applyHint = UI.label("写入前自动备份 Resources 与 config.plist，可一键精确恢复。",
                              size: Design.Font.caption, color: .secondaryLabelColor)
 
-    let backupSection = UI.section("备份 / 恢复")
+    let backupSection = UI.panelSection("备份 / 恢复")
+    let backupGroup: PanelGroupView
     let backupScroll: NSScrollView
     let backupTable: NSTableView
     let backupHint = UI.label("暂无备份 · 应用主题后会自动生成",
@@ -344,10 +382,21 @@ final class EFIColumnView: NSView {
     override init(frame frameRect: NSRect) {
         let e = makeTable(rowHeight: 58); efiScroll = e.0; efiTable = e.1
         let b = makeTable(rowHeight: 44); backupScroll = b.0; backupTable = b.1
+        backupGroup = PanelGroupView(titleView: backupSection)
         super.init(frame: frameRect)
         wantsLayer = true
         layer?.backgroundColor = NSColor.controlBackgroundColor.cgColor
         addSubview(form)
+
+        // Subtle containers for the two lists; the table cells keep their own
+        // selection colours, this only adds a quiet rounded edge.
+        for s in [efiScroll, backupScroll] {
+            s.wantsLayer = true
+            s.layer?.cornerRadius = Design.Radius.table
+            s.layer?.borderWidth = 1
+            s.layer?.borderColor = Design.Color.separator.withAlphaComponent(0.8).cgColor
+            s.layer?.backgroundColor = Design.Color.surface.withAlphaComponent(0.55).cgColor
+        }
 
         ocInfo.lineBreakMode = .byWordWrapping
         ocInfo.maximumNumberOfLines = 11
@@ -365,42 +414,52 @@ final class EFIColumnView: NSView {
         applyProgress.doubleValue = 0
         applyProgress.isHidden = true
 
+        // The right column is narrow; slightly smaller button labels keep every
+        // title on one line without sacrificing readability.
+        for b in [scanBtn, mountBtn, unmountBtn, finderBtn, loadCurrentBtn,
+                  canopyBtn, chimeOnBtn, chimeAutoBtn, chimeOffBtn,
+                  chimeReplaceBtn, chimePreviewBtn, chimeResetBtn, restoreBtn] {
+            UI.soften(b, fontSize: Design.Font.small)
+        }
+
+        // Grouped cards: same controls and actions, clearer visual rhythm.
+        efiGroup.add(scanBtn, height: 30)
+        // Exact row-height multiples keep the last visible table row from
+        // being clipped halfway through its badge line.
+        efiGroup.add(efiScroll, height: 174)   // 3 x 58
+        efiGroup.add(ButtonRow(mountBtn, unmountBtn), height: 30)
+        efiGroup.add(ButtonRow(finderBtn, loadCurrentBtn), height: 30)
+
+        ocGroup.add(ocInfo, height: 214)
+        ocGroup.add(canopyBtn, height: 30)
+        ocGroup.add(canopyHint, height: 34)
+
+        chimeGroup.add(chimeState, height: 72)
+        chimeGroup.add(ButtonRowN([chimeOnBtn, chimeAutoBtn, chimeOffBtn]), height: 30)
+        chimeGroup.add(ButtonRowN([chimeReplaceBtn, chimePreviewBtn, chimeResetBtn]), height: 30)
+
+        applyGroup.add(replaceChk, height: 22)
+        applyGroup.add(pickerChk, height: 22)
+        applyGroup.add(variantField, height: 28)
+        applyGroup.add(applyBtn, height: 38)
+        applyGroup.add(applyProgress, height: 8)
+        applyGroup.add(applyHint, height: 32)
+
+        backupGroup.add(backupScroll, height: 132)  // 3 x 44
+        backupGroup.add(backupHint, height: 20)
+        backupGroup.add(restoreBtn, height: 30)
+        backupGroup.add(UI.label("提示：写入 EFI 会弹出 macOS 管理员密码。",
+                                 size: Design.Font.caption,
+                                 color: .secondaryLabelColor), height: 18)
+
         let d = form.doc
         d.spacing = 12
-        d.padding = 18
-        d.add(efiSection, height: 18)
-        d.add(scanBtn, height: 30)
-        // Keep scroll heights at exact multiples of the row height, otherwise the
-        // last visible row's badge line is sliced in half at the clip boundary.
-        d.add(efiScroll, height: 174)   // 3 x 58
-        d.add(ButtonRow(mountBtn, unmountBtn), height: 30)
-        d.add(ButtonRow(finderBtn, loadCurrentBtn), height: 30)
-        d.add(UI.hLine(), height: 1)
-        d.add(ocSection, height: 18)
-        d.add(ocInfo, height: 196)
-        d.add(canopyBtn, height: 30)
-        d.add(canopyHint, height: 32)
-        d.add(UI.hLine(), height: 1)
-        d.add(chimeSection, height: 18)
-        d.add(chimeState, height: 58)
-        d.add(ButtonRowN([chimeOnBtn, chimeAutoBtn, chimeOffBtn]), height: 30)
-        d.add(ButtonRowN([chimeReplaceBtn, chimeResetBtn]), height: 30)
-        d.add(UI.hLine(), height: 1)
-        d.add(optSection, height: 18)
-        d.add(replaceChk, height: 22)
-        d.add(pickerChk, height: 22)
-        d.add(variantField, height: 28)
-        d.add(applyBtn, height: 36)
-        d.add(applyProgress, height: 8)
-        d.add(applyHint, height: 30)
-        d.add(UI.hLine(), height: 1)
-        d.add(backupSection, height: 18)
-        d.add(backupScroll, height: 132)  // 3 x 44
-        d.add(backupHint, height: 18)
-        d.add(restoreBtn, height: 30)
-        d.add(UI.label("提示：写入 EFI 会弹出 macOS 管理员密码。",
-                       size: Design.Font.caption,
-                       color: .secondaryLabelColor), height: 18)
+        d.padding = 14
+        d.add(efiGroup, height: 332)
+        d.add(ocGroup, height: 338)
+        d.add(chimeGroup, height: 192)
+        d.add(applyGroup, height: 234)
+        d.add(backupGroup, height: 268)
     }
     required init?(coder: NSCoder) { fatalError("init(coder:) unsupported") }
 
@@ -411,7 +470,8 @@ final class EFIColumnView: NSView {
 }
 
 final class StatusBarView: NSView {
-    let status = UI.label("就绪", size: Design.Font.small, color: .secondaryLabelColor)
+    private let topLine = NSView()
+    let status = UI.label("就绪", size: Design.Font.smallStrong, color: .secondaryLabelColor)
     let spinner = NSProgressIndicator()
     let version = UI.label("OC Theme Studio \(AppUpdater.currentVersion)",
                            size: Design.Font.caption, color: .tertiaryLabelColor)
@@ -422,12 +482,15 @@ final class StatusBarView: NSView {
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
         wantsLayer = true
-        layer?.backgroundColor = NSColor.windowBackgroundColor.cgColor
+        layer?.backgroundColor = Design.Color.surface.cgColor
+        topLine.wantsLayer = true
+        topLine.layer?.backgroundColor = Design.Color.separator.cgColor
         spinner.style = .spinning
         spinner.controlSize = .small
         spinner.isDisplayedWhenStopped = false
         backBtn.isHidden = true
-        for v in [status, spinner, version, backBtn] as [NSView] { addSubview(v) }
+        UI.soften(backBtn, fontSize: Design.Font.small)
+        for v in [topLine, status, spinner, version, backBtn] as [NSView] { addSubview(v) }
     }
     required init?(coder: NSCoder) { fatalError("init(coder:) unsupported") }
 
@@ -444,6 +507,7 @@ final class StatusBarView: NSView {
         super.layout()
         let h = bounds.height
         let w = bounds.width
+        topLine.frame = NSRect(x: 0, y: 0, width: w, height: 1)
         let backW: CGFloat = 112
         let sx: CGFloat = backShown ? (16 + backW + 10 + 24) : 38
         spinner.frame = NSRect(x: sx - 24, y: (h - 16) / 2, width: 16, height: 16)
@@ -640,6 +704,7 @@ final class MainWindowController: NSWindowController, NSTableViewDataSource,
     private var selectedBackup: BackupItem?
     private var autoVariant = ""
     private var busy = false
+    private var previewSound: NSSound?
     private var editor: ThemeEditorWindowController?
     private var icnsWindow: ICNSWindowController?
     private var designWindow: DesignWindowController?
@@ -658,6 +723,10 @@ final class MainWindowController: NSWindowController, NSTableViewDataSource,
             styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
             backing: .buffered, defer: false)
         window.title = "OC Theme Studio"
+        window.titlebarAppearsTransparent = true
+        window.titleVisibility = .hidden
+        window.isMovableByWindowBackground = true
+        window.backgroundColor = Design.Color.background
         window.minSize = NSSize(width: 1220, height: 720)
         window.center()
         window.setFrameAutosaveName("OCThemeStudioSwiftMainWindow")
@@ -749,6 +818,7 @@ final class MainWindowController: NSWindowController, NSTableViewDataSource,
                          (e.chimeAutoBtn, #selector(setChimeAuto)),
                          (e.chimeOffBtn, #selector(setChimeOff)),
                          (e.chimeReplaceBtn, #selector(replaceBootChime)),
+                         (e.chimePreviewBtn, #selector(previewBootChime)),
                          (e.chimeResetBtn, #selector(resetBootChime))] as [(NSButton, Selector)] {
             b.target = self; b.action = sel
         }
@@ -1871,6 +1941,7 @@ final class MainWindowController: NSWindowController, NSTableViewDataSource,
         e.chimeAutoBtn.isEnabled = chimeReady
         e.chimeOffBtn.isEnabled = chimeReady
         e.chimeReplaceBtn.isEnabled = chimeReady
+        e.chimePreviewBtn.isEnabled = chimeReady
         e.chimeResetBtn.isEnabled = chimeReady
         let l = root.library
         l.deleteBtn.isEnabled = !busy && selectedTheme != nil
@@ -1957,6 +2028,43 @@ final class MainWindowController: NSWindowController, NSTableViewDataSource,
     @objc private func setChimeAuto() { applyChime(mode: "auto", label: "跟随系统设置") }
     @objc private func setChimeOff() { applyChime(mode: "off", label: "关闭") }
 
+    /// Audition a local audio file without touching the EFI partition. The
+    /// sound is kept in a property so it is not deallocated mid-playback.
+    private func playPreview(_ url: URL, label: String) {
+        previewSound?.stop()
+        previewSound = nil
+        guard let sound = NSSound(contentsOfFile: url.path, byReference: false) else {
+            notify("试听失败", "无法播放「\(label)」，文件可能不是系统支持的音频格式。", critical: true)
+            return
+        }
+        sound.volume = 1.0
+        previewSound = sound
+        if sound.play() {
+            root.statusBar.set("正在试听：\(label)", busy: false)
+        } else {
+            notify("试听失败", "「\(label)」无法开始播放。", critical: true)
+        }
+    }
+
+    @objc private func previewBootChime() {
+        guard let p = selectedPartition, p.mounted else {
+            notify("未选择 EFI 分区", "请先在 EFI 分区列表里选中并挂载目标分区。", critical: true)
+            return
+        }
+        let oc = URL(fileURLWithPath: p.mountPoint).appendingPathComponent("EFI/OC", isDirectory: true)
+        let audio = oc.appendingPathComponent("Resources/Audio", isDirectory: true)
+        let names = ["OCEFIAudio_VoiceOver_Boot.mp3", "OCEFIAudio_VoiceOver_Boot.wav"]
+        let found = names.map { audio.appendingPathComponent($0) }
+            .first { FileManager.default.fileExists(atPath: $0.path) }
+        if let url = found {
+            playPreview(url, label: "当前 EFI 音效（\(url.lastPathComponent)）")
+        } else if let url = EFIActions.defaultBootChimeURL() {
+            playPreview(url, label: "内置默认音效（当前 EFI 未找到音效文件）")
+        } else {
+            notify("没有可试听的音效", "当前 EFI 的 Resources/Audio 中没有音效文件，且 App 内置默认音效缺失。", critical: true)
+        }
+    }
+
     @objc private func replaceBootChime() {
         guard let p = selectedPartition, p.mounted else {
             notify("未选择 EFI 分区", "请先在 EFI 分区列表里选中并挂载目标分区。", critical: true)
@@ -1970,6 +2078,7 @@ final class MainWindowController: NSWindowController, NSTableViewDataSource,
         panel.beginSheetModal(for: window!) { [weak self] resp in
             guard resp == .OK, let url = panel.url else { return }
             guard let self = self else { return }
+            self.playPreview(url, label: "待安装音效：\(url.lastPathComponent)")
             self.confirmBootChimeFile(url, on: p)
         }
     }
@@ -1983,6 +2092,7 @@ final class MainWindowController: NSWindowController, NSTableViewDataSource,
             notify("找不到默认音效", "App 内置的默认开机音效资源缺失。你可以用「更换音效…」选择自己的 WAV 文件。", critical: true)
             return
         }
+        playPreview(url, label: "内置默认音效")
         confirmBootChimeFile(url, on: p, isDefault: true)
     }
 
@@ -2185,6 +2295,10 @@ final class MainWindowController: NSWindowController, NSTableViewDataSource,
         // backups exist, reveal them and scroll the form to the backup area.
         e.backupScroll.isHidden = empty
         e.restoreBtn.isHidden = empty
+        // The grouped card collapses when there is nothing to restore, so the
+        // right column does not carry a large empty surface on first launch.
+        e.backupGroup.setFrameSize(NSSize(width: e.backupGroup.frame.width,
+                                          height: empty ? 92 : 268))
         e.form.doc.needsLayout = true
         if selectedBackup == nil, let first = backups.first {
             selectedBackup = first
