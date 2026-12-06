@@ -8,8 +8,8 @@ final class AISettingsPanel: NSView {
     let baseField = UI.field("https://api.deepseek.com/v1")
     let modelField = UI.field("deepseek-chat")
     let keyField = NSSecureTextField(string: "")
-    let fetchBtn = NSButton(title: "读取模型", target: nil, action: nil)
-    let testBtn = NSButton(title: "测试模型", target: nil, action: nil)
+    let fetchBtn = NSButton(title: L("读取模型"), target: nil, action: nil)
+    let testBtn = NSButton(title: L("测试模型"), target: nil, action: nil)
     let modelPopup = NSPopUpButton()
     let note = UI.label("", size: 10, color: .secondaryLabelColor)
 
@@ -22,11 +22,11 @@ final class AISettingsPanel: NSView {
             presetPopup.addItem(withTitle: p.name)
             presetPopup.item(at: i)?.tag = i
         }
-        presetPopup.addItem(withTitle: "自定义")
+        presetPopup.addItem(withTitle: L("自定义"))
         presetPopup.target = self
         presetPopup.action = #selector(presetChanged)
 
-        keyField.placeholderString = "API Key（本机 Magpie 无需填写）"
+        keyField.placeholderString = L("API Key（本机 Magpie 无需填写）")
         keyField.font = .systemFont(ofSize: 12)
         keyField.bezelStyle = .roundedBezel
 
@@ -102,11 +102,11 @@ final class AISettingsPanel: NSView {
         guard !busy else { return }
         let s = endpointSettings()
         guard !s.baseURL.isEmpty else {
-            note.stringValue = "请先填写 API 地址。"
+            note.stringValue = L("请先填写 API 地址。")
             return
         }
         if !s.allowsAnonymousAccess && s.apiKey.isEmpty {
-            note.stringValue = "读取远程模型需要先填写 API Key；本机 Magpie 无需填写。"
+            note.stringValue = L("读取远程模型需要先填写 API Key；本机 Magpie 无需填写。")
             return
         }
         setBusy(true)
@@ -135,15 +135,15 @@ final class AISettingsPanel: NSView {
         guard !busy else { return }
         let s = endpointSettings()
         guard !s.baseURL.isEmpty else {
-            note.stringValue = "请先填写 API 地址。"
+            note.stringValue = L("请先填写 API 地址。")
             return
         }
         guard !s.model.isEmpty else {
-            note.stringValue = "请先填写或选择一个模型。"
+            note.stringValue = L("请先填写或选择一个模型。")
             return
         }
         if !s.allowsAnonymousAccess && s.apiKey.isEmpty {
-            note.stringValue = "测试远程模型需要先填写 API Key；本机 Magpie 无需填写。"
+            note.stringValue = L("测试远程模型需要先填写 API Key；本机 Magpie 无需填写。")
             return
         }
         setBusy(true)
@@ -165,7 +165,7 @@ final class AISettingsPanel: NSView {
     private func populateModels(preferred: String?) {
         modelPopup.removeAllItems()
         if fetchedModels.isEmpty {
-            modelPopup.addItem(withTitle: "可用模型（点击“读取模型”）")
+            modelPopup.addItem(withTitle: L("可用模型（点击“读取模型”）"))
             return
         }
         modelPopup.addItem(withTitle: "可用模型 · \(fetchedModels.count) 个")
@@ -278,7 +278,7 @@ final class AIThemeRootView: NSView {
             b.tag = styleButtons.count
             styleButtons.append(b)
         }
-        iconPopup.addItems(withTitles: ["标准 8 图标", "极简 4 图标", "多发行版 10 图标", "全量 15 图标"])
+        iconPopup.addItems(withTitles: [L("标准 8 图标"), L("极简 4 图标"), L("多发行版 10 图标"), "全量 15 图标"])
         iconStylePopup.addItems(withTitles: AIIconStyle.allCases.map { $0.title })
         iconStylePopup.toolTip = "在原有系统图标造型上叠加不同风格；「自动」会跟随壁纸风格选择。"
         bgStylePopup.addItems(withTitles: AIBackgroundStyle.allCases.map { $0.title })
@@ -291,7 +291,7 @@ final class AIThemeRootView: NSView {
         bgThumb.layer?.borderColor = NSColor.separatorColor.cgColor
         bgThumb.isHidden = true
         bgClearBtn.isHidden = true
-        llmNote.stringValue = "未启用大模型时由本地智能引擎解析提示词，完全离线可用。"
+        llmNote.stringValue = L("未启用大模型时由本地智能引擎解析提示词，完全离线可用。")
 
         previewImage.imageScaling = .scaleProportionallyUpOrDown
         previewImage.imageAlignment = .alignCenter
@@ -426,7 +426,7 @@ final class AIThemeWindowController: NSWindowController, NSWindowDelegate, Embed
             contentRect: NSRect(x: 0, y: 0, width: 1000, height: 740),
             styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
             backing: .buffered, defer: false)
-        window.title = "AI 主题生成器"
+        window.title = L("AI 主题生成器")
         window.minSize = NSSize(width: 940, height: 700)
         window.center()
         window.setFrameAutosaveName("OCThemeStudioSwiftAITheme")
@@ -475,7 +475,7 @@ final class AIThemeWindowController: NSWindowController, NSWindowDelegate, Embed
         let r = root
         r.llmNote.stringValue = settings.enabled
             ? "已启用 \(settings.model)。生成时会先让大模型设计配色与风格，失败自动回退本地引擎。"
-            : "未启用大模型时由本地智能引擎解析提示词，完全离线可用。"
+            : L("未启用大模型时由本地智能引擎解析提示词，完全离线可用。")
         r.llmNote.lineBreakMode = .byWordWrapping
         r.llmNote.maximumNumberOfLines = 2
     }
@@ -483,23 +483,31 @@ final class AIThemeWindowController: NSWindowController, NSWindowDelegate, Embed
     // MARK: Generation
 
     private func apply(_ d: AIThemeDesign, note: String) {
-        var d = d
-        // Once a custom background is loaded, every subsequent generation
-        // (inspire / reroll / prompt) keeps using it and its extracted palette.
-        if design.customBackgroundURL != nil, d.customBackgroundURL == nil {
-            d.customBackgroundURL = design.customBackgroundURL
-            d.palette = design.palette
-            d.accent = design.accent
-            d.glow = design.glow
-        }
+        // A custom background is a one-shot choice, not sticky state. Every
+        // new generation (inspire / prompt / reroll / style / LLM) must start
+        // from a clean design; otherwise a previously uploaded picture (e.g.
+        // a GTA wallpaper) silently overrides every later theme forever.
+        // Only applyBackground()/clearBackground() change customBackgroundURL.
+        let d = d
         design = d
         let r = root
+        // Keep the upload UI in sync with THIS design, not with the last one.
+        if let path = d.customBackgroundURL, !path.isEmpty {
+            r.bgThumb.image = NSImage(contentsOfFile: path)
+            r.bgThumb.isHidden = false
+            r.bgClearBtn.isHidden = false
+        } else {
+            r.bgThumb.image = nil
+            r.bgThumb.isHidden = true
+            r.bgClearBtn.isHidden = true
+            r.bgMatchF.stringValue = ""
+        }
         r.previewImage.image = AIThemeRenderer.preview(d)
         r.nameF.stringValue = d.name
-        r.infoF.stringValue = "风格「\(d.style)」 · \(d.decorationName) · \(d.iconSetName)"
+        r.infoF.stringValue = LT("风格「{0}」 · {1} · {2}", "\(L(d.style))", "\(d.decorationName)", "\(d.iconSetName)")
             + "\n" + d.summary
-            + "（背景：\(d.backgroundStyleName)"
-            + (d.restyleIcons ? " · 图标：\(d.iconStyleName)" : "") + "）"
+            + LT("（背景：{0}", "\(d.backgroundStyleName)")
+            + (d.restyleIcons ? LT(" · 图标：{0}", "\(d.iconStyleName)") : "") + L("）")
         let colors = d.palette + [d.accent, d.glow]
         for (i, v) in r.swatches.enumerated() where i < colors.count {
             v.layer?.backgroundColor = aiNSColor(colors[i]).cgColor
@@ -663,11 +671,11 @@ final class AIThemeWindowController: NSWindowController, NSWindowDelegate, Embed
         let panel = AISettingsPanel(frame: NSRect(x: 0, y: 0, width: 400, height: 238))
         panel.configure(settings)
         let a = NSAlert()
-        a.messageText = "大模型设置"
-        a.informativeText = "可选 Magpie 本机网关，自动读取可用模型；也可填写任意 OpenAI 兼容接口。"
+        a.messageText = L("大模型设置")
+        a.informativeText = L("可选 Magpie 本机网关，自动读取可用模型；也可填写任意 OpenAI 兼容接口。")
         a.accessoryView = panel
-        a.addButton(withTitle: "保存")
-        a.addButton(withTitle: "取消")
+        a.addButton(withTitle: L("保存"))
+        a.addButton(withTitle: L("取消"))
         guard let w = visibleWindow else { return }
         a.beginSheetModal(for: w) { [weak self] resp in
             guard resp == .alertFirstButtonReturn, let self = self else { return }
@@ -687,10 +695,10 @@ final class AIThemeWindowController: NSWindowController, NSWindowDelegate, Embed
             status("已保存「\(design.name)」到主题库 · 可直接应用到 EFI")
         } catch {
             let a = NSAlert()
-            a.messageText = "生成主题失败"
+            a.messageText = L("生成主题失败")
             a.informativeText = error.localizedDescription
             a.alertStyle = .critical
-            a.addButton(withTitle: "好")
+            a.addButton(withTitle: L("好"))
             if let w = visibleWindow { a.beginSheetModal(for: w, completionHandler: nil) }
         }
     }

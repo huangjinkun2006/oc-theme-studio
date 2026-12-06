@@ -168,7 +168,7 @@ private func interpretRun(_ result: CmdResult) -> (ok: Bool, message: String) {
     var msg = (result.err.isEmpty ? result.out : result.err)
         .trimmingCharacters(in: .whitespacesAndNewlines)
     if msg.contains("User canceled") || msg.contains("-128") { msg = "已取消管理员授权" }
-    return (false, msg.isEmpty ? "命令执行失败" : msg)
+    return (false, msg.isEmpty ? L("命令执行失败") : msg)
 }
 
 /// Write to a mounted EFI volume. macOS TCC denies root shells spawned by

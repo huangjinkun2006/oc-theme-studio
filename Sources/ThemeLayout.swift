@@ -171,7 +171,7 @@ struct ThemeLayout {
     /// Save the design layer without touching any other manifest key.
     static func save(_ layout: ThemeLayout, to dir: URL) throws {
         guard var mf = jsonRead(manifestURLForLayout(dir)) else {
-            throw AppError.message("主题缺少 manifest.json，无法保存布局")
+            throw AppError.message(L("主题缺少 manifest.json，无法保存布局"))
         }
         mf["layout"] = layout.dict
         try jsonWrite(mf, to: manifestURLForLayout(dir))

@@ -474,9 +474,9 @@ final class Theme {
     }
 
     var tag: String {
-        if fromEfi { return "EFI 导入" }
-        if real { return "真实主题" }
-        if demo { return "示例" }
+        if fromEfi { return L("EFI 导入") }
+        if real { return L("真实主题") }
+        if demo { return L("示例") }
         return ""
     }
 
@@ -724,7 +724,7 @@ func importFromDir(_ base: URL, wantedName: String?, source: String) throws -> [
             .replacingOccurrences(of: "\\", with: " ")
             .replacingOccurrences(of: ":", with: " ")
             .trimmingCharacters(in: .whitespaces)
-        let name = String((cleaned.isEmpty ? "未命名主题" : cleaned).prefix(60))
+        let name = String((cleaned.isEmpty ? L("未命名主题") : cleaned).prefix(60))
         let tid = slugId(name)
         let dest = Paths.themes.appendingPathComponent(tid, isDirectory: true)
         try fm.createDirectory(at: dest, withIntermediateDirectories: true)
@@ -743,10 +743,14 @@ func importFromDir(_ base: URL, wantedName: String?, source: String) throws -> [
             // automatically feeds its icons / wallpapers into the asset library.
             // Content-hash de-duplication makes this safe to call every time.
             _ = AssetLibraryStore.importThemeImages(t)
+            // Boot sounds ship inside the theme as Resources/Audio or Sound;
+            // surface them in the library too so they can be previewed and
+            // installed via the "开机音效" category.
+            _ = AssetLibraryStore.importThemeSounds(t)
             created.append(t)
         }
     }
-    if created.isEmpty { throw AppError.message("没有在主题包中识别到可用的主题文件") }
+    if created.isEmpty { throw AppError.message(L("没有在主题包中识别到可用的主题文件")) }
     return created
 }
 
@@ -814,7 +818,7 @@ final class ThemeLibrary {
             base = url
         }
         let result = try importFromDir(base, wantedName: name,
-                                       source: isZip ? "ZIP 主题包" : "本地文件夹")
+                                       source: isZip ? L("ZIP 主题包") : L("本地文件夹"))
         reload()
         return result
     }
@@ -988,7 +992,7 @@ final class ThemeLibrary {
                          "fileCount": sources.count] as [String: Any]
         try jsonWrite(mf, to: dest.appendingPathComponent("manifest.json"))
         reload()
-        guard let t = Theme(dir: dest) else { throw AppError.message("无法生成主题快照") }
+        guard let t = Theme(dir: dest) else { throw AppError.message(L("无法生成主题快照")) }
         // Reading the current theme off EFI also enriches the asset library.
         _ = AssetLibraryStore.importThemeImages(t)
         return t
@@ -1001,7 +1005,7 @@ private func manifestURL(_ dir: URL) -> URL { dir.appendingPathComponent("manife
 
 private func cleanThemeName(_ s: String) -> String {
     let t = s.trimmingCharacters(in: .whitespacesAndNewlines)
-    return String((t.isEmpty ? "未命名主题" : t).prefix(60))
+    return String((t.isEmpty ? L("未命名主题") : t).prefix(60))
 }
 
 /// Resolve a manifest-relative asset path without allowing path traversal.
@@ -1022,7 +1026,7 @@ func rebuildThemeManifest(_ dir: URL) throws {
         throw AppError.message("主题缺少 manifest.json，无法重建资源索引")
     }
     let name = old["name"] as? String ?? dir.lastPathComponent
-    let source = old["source"] as? String ?? "主题编辑器"
+    let source = old["source"] as? String ?? L("主题编辑器")
     var mf = buildManifest(dir, name: name, source: source)
     for key in ["demo", "real", "fromEfi", "origin", "pickerVariant", "created",
                 "layout", "bootEntries"] {
@@ -1148,13 +1152,13 @@ func makeBlankTheme(name: String) throws -> Theme {
     let clean = cleanThemeName(name)
     let dest = Paths.themes.appendingPathComponent(slugId(clean), isDirectory: true)
     try fm.createDirectory(at: dest, withIntermediateDirectories: true)
-    var mf = buildManifest(dest, name: clean, source: "主题编辑器 · 新建")
+    var mf = buildManifest(dest, name: clean, source: L("主题编辑器 · 新建"))
     mf["created"] = stamp("yyyy-MM-dd HH:mm")
     // A custom variant keeps a new theme away from Acidanthera/GoldenGate.
     mf["pickerVariant"] = "Custom/OCThemeStudio"
     try jsonWrite(mf, to: manifestURL(dest))
     ThemeLibrary.shared.reload()
-    guard let t = Theme(dir: dest) else { throw AppError.message("无法新建主题") }
+    guard let t = Theme(dir: dest) else { throw AppError.message(L("无法新建主题")) }
     return t
 }
 
@@ -1168,13 +1172,13 @@ func duplicateTheme(_ theme: Theme, name: String) throws -> Theme {
         throw AppError.message("副本缺少 manifest.json")
     }
     mf["name"] = clean
-    mf["source"] = "主题编辑器 · 副本"
+    mf["source"] = L("主题编辑器 · 副本")
     mf["created"] = stamp("yyyy-MM-dd HH:mm")
     mf.removeValue(forKey: "fromEfi")
     mf.removeValue(forKey: "origin")
     try jsonWrite(mf, to: manifestURL(dest))
     ThemeLibrary.shared.reload()
-    guard let t = Theme(dir: dest) else { throw AppError.message("无法生成副本") }
+    guard let t = Theme(dir: dest) else { throw AppError.message(L("无法生成副本")) }
     return t
 }
 
@@ -1235,7 +1239,7 @@ func replaceThemeAsset(_ dir: URL, relative: String, with src: URL) throws -> St
         return a == b && da == db
     }()
     guard !samePath, !sameInode else {
-        throw AppError.message("新资源和要替换的资源是同一个文件，未作改动")
+        throw AppError.message(L("新资源和要替换的资源是同一个文件，未作改动"))
     }
 
     let newExt = src.pathExtension

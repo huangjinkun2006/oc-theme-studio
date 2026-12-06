@@ -68,7 +68,8 @@ enum AIBackgroundStyle: String, CaseIterable {
 }
 
 struct AIThemeDesign {
-    var name = "AI 主题"
+    var name = L("AI 主题")
+    // 内部规范值固定为中文，参与 switch 匹配与 JSON 持久化；显示时才翻译
     var style = "极光"
     var prompt = ""
     var palette: [String] = ["#101A32", "#1B2A50", "#0A1020"]
@@ -87,7 +88,7 @@ struct AIThemeDesign {
     var backgroundStyle = "auto"
     var brightness: Double = 0
     var seed: UInt64 = 1
-    var engine = "本地智能引擎"
+    var engine = L("本地智能引擎")
     var fromLLM = false
     /// Absolute path to a user-supplied wallpaper. When set, this image is
     /// used as the boot background and its colours drive the icon palette.
@@ -104,7 +105,7 @@ struct AIThemeDesign {
         }
     }
     var iconStyleName: String {
-        AIIconStyle(rawValue: resolvedIconStyle)?.short ?? "圆角徽章"
+        AIIconStyle(rawValue: resolvedIconStyle)?.short ?? L("圆角徽章")
     }
     /// Resolve `auto` into a concrete wallpaper scene based on the style.
     var resolvedBackgroundStyle: String {
@@ -117,27 +118,28 @@ struct AIThemeDesign {
         }
     }
     var backgroundStyleName: String {
-        AIBackgroundStyle(rawValue: resolvedBackgroundStyle)?.short ?? "山峦剪影"
+        AIBackgroundStyle(rawValue: resolvedBackgroundStyle)?.short ?? L("山峦剪影")
     }
     var summary: String {
-        let icons = restyleIcons ? "主题配色图标 · \(iconStyleName)" : "原样系统图标"
-        return "\(style) · \(decorationName) · \(iconSetName) · \(backgroundStyleName) · \(icons)"
+        let icons = restyleIcons ? LT("主题配色图标 · {0}", "\(iconStyleName)") : L("原样系统图标")
+        return [L(style), decorationName, iconSetName, backgroundStyleName, icons]
+            .joined(separator: " · ")
     }
     var decorationName: String {
         switch decoration {
-        case "grid": return "网格"
-        case "rings": return "光环"
-        case "waves": return "波纹"
-        case "none": return "纯净"
-        default: return "星点"
+        case "grid": return L("网格")
+        case "rings": return L("光环")
+        case "waves": return L("波纹")
+        case "none": return L("纯净")
+        default: return L("星点")
         }
     }
     var iconSetName: String {
         switch iconSet {
-        case "minimal": return "极简 4 图标"
-        case "linux": return "多发行版 10 图标"
-        case "full": return "全量图标"
-        default: return "标准 8 图标"
+        case "minimal": return L("极简 4 图标")
+        case "linux": return L("多发行版 10 图标")
+        case "full": return L("全量图标")
+        default: return L("标准 8 图标")
         }
     }
 }
@@ -253,7 +255,7 @@ struct AISettings: Codable {
     static let presets: [(name: String, url: String, model: String)] = [
         ("DeepSeek", "https://api.deepseek.com/v1", "deepseek-chat"),
         ("OpenAI", "https://api.openai.com/v1", "gpt-4o-mini"),
-        ("通义千问", "https://dashscope.aliyuncs.com/compatible-mode/v1", "qwen-plus"),
+        (L("通义千问"), "https://dashscope.aliyuncs.com/compatible-mode/v1", "qwen-plus"),
         ("Moonshot", "https://api.moonshot.cn/v1", "moonshot-v1-8k"),
         ("Magpie 网关", "http://127.0.0.1:3425/v1", "copilot/auto"),
         ("本地 Ollama", "http://localhost:11434/v1", "qwen2.5"),
@@ -546,23 +548,23 @@ enum AIThemeEngine {
     static func refineWithLLM(prompt: String, settings: AISettings,
                               done: @escaping (Result<AIThemeDesign, Error>) -> Void) {
         guard settings.enabled else {
-            done(.failure(AppError.message("未启用大模型增强")))
+            done(.failure(AppError.message(L("未启用大模型增强"))))
             return
         }
         guard !settings.apiKey.isEmpty || settings.allowsAnonymousAccess else {
-            done(.failure(AppError.message("未填写 API Key")))
+            done(.failure(AppError.message(L("未填写 API Key"))))
             return
         }
         let base = settings.normalizedBaseURL
         guard let url = URL(string: base + "/chat/completions") else {
-            done(.failure(AppError.message("API 地址格式不正确")))
+            done(.failure(AppError.message(L("API 地址格式不正确"))))
             return
         }
         let body: [String: Any] = [
             "model": settings.model,
             "messages": [
                 ["role": "system", "content": systemPrompt],
-                ["role": "user", "content": prompt.isEmpty ? "随机设计一个好看的深色启动主题" : prompt],
+                ["role": "user", "content": prompt.isEmpty ? L("随机设计一个好看的深色启动主题") : prompt],
             ] as [[String: String]],
             "temperature": 0.9,
         ]
@@ -581,10 +583,10 @@ enum AIThemeEngine {
             }
             if let err = err { finish(.failure(err)); return }
             guard let data = data else {
-                finish(.failure(AppError.message("大模型没有返回内容"))); return
+                finish(.failure(AppError.message(L("大模型没有返回内容")))); return
             }
             guard let root = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else {
-                finish(.failure(AppError.message("大模型返回无法解析"))); return
+                finish(.failure(AppError.message(L("大模型返回无法解析")))); return
             }
             if let e = root["error"] as? [String: Any], let m = e["message"] as? String {
                 finish(.failure(AppError.message(m))); return
@@ -592,10 +594,10 @@ enum AIThemeEngine {
             guard let choices = root["choices"] as? [[String: Any]],
                   let msg = choices.first?["message"] as? [String: Any],
                   let text = msg["content"] as? String else {
-                finish(.failure(AppError.message("大模型返回缺少 choices"))); return
+                finish(.failure(AppError.message(L("大模型返回缺少 choices")))); return
             }
             guard let d = parseLLMDesign(text, prompt: prompt, model: settings.model) else {
-                finish(.failure(AppError.message("大模型没有返回有效的 JSON 设计"))); return
+                finish(.failure(AppError.message(L("大模型没有返回有效的 JSON 设计")))); return
             }
             finish(.success(d))
         }.resume()
@@ -608,7 +610,7 @@ enum AIThemeEngine {
     static func fetchModels(settings: AISettings,
                             completion: @escaping (Result<[String], Error>) -> Void) {
         guard let url = URL(string: settings.normalizedBaseURL + "/models") else {
-            completion(.failure(AppError.message("API 地址格式不正确")))
+            completion(.failure(AppError.message(L("API 地址格式不正确"))))
             return
         }
         var req = URLRequest(url: url)
@@ -623,7 +625,7 @@ enum AIThemeEngine {
                 return
             }
             guard let http = resp as? HTTPURLResponse else {
-                completion(.failure(AppError.message("读取模型失败：无 HTTP 响应")))
+                completion(.failure(AppError.message(L("读取模型失败：无 HTTP 响应"))))
                 return
             }
             guard (200..<300).contains(http.statusCode) else {
@@ -636,7 +638,7 @@ enum AIThemeEngine {
                   let root = try? JSONSerialization.jsonObject(with: data),
                   let obj = root as? [String: Any],
                   let list = obj["data"] as? [[String: Any]] else {
-                completion(.failure(AppError.message("模型列表格式无法解析")))
+                completion(.failure(AppError.message(L("模型列表格式无法解析"))))
                 return
             }
             let ids = list.compactMap { $0["id"] as? String }
@@ -645,7 +647,7 @@ enum AIThemeEngine {
             var seen = Set<String>()
             let unique = ids.filter { seen.insert($0).inserted }
             guard !unique.isEmpty else {
-                completion(.failure(AppError.message("模型列表为空")))
+                completion(.failure(AppError.message(L("模型列表为空"))))
                 return
             }
             completion(.success(unique))
@@ -660,20 +662,20 @@ enum AIThemeEngine {
                           completion: @escaping (Result<String, Error>) -> Void) {
         let model = settings.model.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !model.isEmpty else {
-            completion(.failure(AppError.message("未填写模型名")))
+            completion(.failure(AppError.message(L("未填写模型名"))))
             return
         }
         guard !settings.apiKey.isEmpty || settings.allowsAnonymousAccess else {
-            completion(.failure(AppError.message("未填写 API Key")))
+            completion(.failure(AppError.message(L("未填写 API Key"))))
             return
         }
         guard let url = URL(string: settings.normalizedBaseURL + "/chat/completions") else {
-            completion(.failure(AppError.message("API 地址格式不正确")))
+            completion(.failure(AppError.message(L("API 地址格式不正确"))))
             return
         }
         let body: [String: Any] = [
             "model": model,
-            "messages": [["role": "user", "content": "只回复 OK"]] as [[String: String]],
+            "messages": [["role": "user", "content": L("只回复 OK")]] as [[String: String]],
             "temperature": 0.2,
             "max_tokens": 64,
             "stream": false,
@@ -693,7 +695,7 @@ enum AIThemeEngine {
                 return
             }
             guard let http = resp as? HTTPURLResponse else {
-                completion(.failure(AppError.message("测试模型失败：无 HTTP 响应")))
+                completion(.failure(AppError.message(L("测试模型失败：无 HTTP 响应"))))
                 return
             }
             guard (200..<300).contains(http.statusCode) else {
@@ -707,7 +709,7 @@ enum AIThemeEngine {
                   let obj = root as? [String: Any],
                   let choices = obj["choices"] as? [[String: Any]],
                   let message = choices.first?["message"] as? [String: Any] else {
-                completion(.failure(AppError.message("模型返回无法解析")))
+                completion(.failure(AppError.message(L("模型返回无法解析"))))
                 return
             }
             // Reasoning models may leave `content` empty and put the visible
@@ -717,7 +719,7 @@ enum AIThemeEngine {
                 ?? ""
             let text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !text.isEmpty else {
-                completion(.failure(AppError.message("模型返回内容为空")))
+                completion(.failure(AppError.message(L("模型返回内容为空"))))
                 return
             }
             completion(.success(String(text.prefix(120))))
@@ -1555,12 +1557,12 @@ enum AIThemeRenderer {
     /// FairyPlus / stock OpenCanopy theme so AI output never omits a slot the
     /// boot picker actually looks up. Sizes mirror ResourceValidator.iconSpecs.
     private static let uiIcons: [(String, String)] = [
-        ("Background.icns", "背景"), ("Selected.icns", "选中框"),
-        ("Cursor.icns", "光标"), ("Dot.icns", "密码圆点"),
-        ("BtnFocus.icns", "按钮焦点"), ("Selector.icns", "选择器"),
-        ("SetDefault.icns", "设为默认"), ("Left.icns", "向左"),
-        ("Right.icns", "向右"), ("Password.icns", "密码框"),
-        ("Enter.icns", "回车"), ("Lock.icns", "锁定"),
+        ("Background.icns", L("背景")), ("Selected.icns", L("选中框")),
+        ("Cursor.icns", L("光标")), ("Dot.icns", L("密码圆点")),
+        ("BtnFocus.icns", L("按钮焦点")), ("Selector.icns", L("选择器")),
+        ("SetDefault.icns", L("设为默认")), ("Left.icns", L("向左")),
+        ("Right.icns", L("向右")), ("Password.icns", L("密码框")),
+        ("Enter.icns", L("回车")), ("Lock.icns", L("锁定")),
     ]
 
     /// The full icon manifest, aligned to a real complete theme (FairyPlus
@@ -1652,9 +1654,17 @@ enum AIThemeBuilder {
         }
 
         var labels: [String: String] = [:]
+        // These UI-chrome slots were ALREADY rendered from the design in the
+        // loop above. iconFiles() also lists them (it starts from uiIcons), so
+        // without this guard the second pass would re-copy the stock assets
+        // over the generated ones — which is exactly why every saved theme
+        // showed the stock GTA-style Background instead of the AI wallpaper.
+        let renderedStems: Set<String> = ["Background", "Selected", "Cursor",
+                                          "Dot", "BtnFocus"]
         for item in AIThemeRenderer.iconFiles(d) {
-            guard let src = AIThemeRenderer.iconSource(item.file) else { continue }
             let stem = (item.file as NSString).deletingPathExtension
+            if renderedStems.contains(stem) { continue }
+            guard let src = AIThemeRenderer.iconSource(item.file) else { continue }
             // OpenCanopy expects ICNS entries; always write one, either the
             // original artwork or a palette-restyled version of that artwork.
             let dst = dir.appendingPathComponent(stem + ".icns")
@@ -1702,7 +1712,7 @@ enum AIThemeBuilder {
         // Record the design before rebuilding so the label overrides survive.
         var mf = jsonRead(dir.appendingPathComponent("manifest.json")) ?? [:]
         mf["labelOverrides"] = labels
-        mf["source"] = d.fromLLM ? "AI 生成 · 大模型设计" : "AI 生成 · 本地智能引擎"
+        mf["source"] = d.fromLLM ? L("AI 生成 · 大模型设计") : L("AI 生成 · 本地智能引擎")
         try jsonWrite(mf, to: dir.appendingPathComponent("manifest.json"))
         try rebuildThemeManifest(dir)
 
@@ -1710,7 +1720,7 @@ enum AIThemeBuilder {
         mf["aiPrompt"] = d.prompt
         mf["aiStyle"] = d.style
         mf["aiEngine"] = d.engine
-        mf["source"] = d.fromLLM ? "AI 生成 · 大模型设计" : "AI 生成 · 本地智能引擎"
+        mf["source"] = d.fromLLM ? L("AI 生成 · 大模型设计") : L("AI 生成 · 本地智能引擎")
         try jsonWrite(mf, to: dir.appendingPathComponent("manifest.json"))
 
         ThemeLibrary.shared.reload()

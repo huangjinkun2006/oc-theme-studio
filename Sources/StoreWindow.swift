@@ -186,7 +186,7 @@ final class StoreCardTile: NSView {
         badgeF.stringValue = " " + bits.joined(separator: " · ") + " "
         badgeF.textColor = StorePalette.accent
         badgeF.layer?.backgroundColor = StorePalette.accentSoft.cgColor
-        stateF.stringValue = downloaded ? "已下载 ✓" : (t.localDemo ? "示例" : "")
+        stateF.stringValue = downloaded ? L("已下载 ✓") : (t.localDemo ? L("示例") : "")
         stateF.textColor = downloaded ? StorePalette.green : StorePalette.muted
         if let img = image { cover.image = img }
         else { loadStoreImage(t.previewPaths.first, into: cover) }
@@ -330,13 +330,13 @@ final class StoreDetailView: NSView {
             l.lineBreakMode = .byClipping
             return l
         }
-        statKeys = ["下载", "评论", "大小", "版本"].map {
+        statKeys = [L("下载"), L("评论"), L("大小"), L("版本")].map {
             UI.label($0, size: 9.5, color: StorePalette.muted, align: .center)
         }
         statLabels.forEach { statBox.addSubview($0) }
         statKeys.forEach { statBox.addSubview($0) }
         descMore.bezelStyle = .rounded
-        descMore.title = "展开全文"
+        descMore.title = L("展开全文")
         descMore.font = .systemFont(ofSize: 10.5, weight: .semibold)
         descMore.contentTintColor = StorePalette.accent
         descMore.target = self
@@ -514,7 +514,7 @@ final class StoreDetailView: NSView {
     @objc private func toggleDesc() {
         descExpanded.toggle()
         descF.maximumNumberOfLines = descExpanded ? 0 : 4
-        descMore.title = descExpanded ? "收起" : "展开全文"
+        descMore.title = descExpanded ? L("收起") : L("展开全文")
         needsLayout = true
     }
 
@@ -523,8 +523,8 @@ final class StoreDetailView: NSView {
             nameF.stringValue = ""; authorF.stringValue = ""; authorName.stringValue = ""
             tagsF.stringValue = ""; setAvatarButton(avatar, name: "?", path: nil, size: 30)
             authorKey = ""
-            descF.stringValue = "从左侧选择一个主题查看详情。"
-            downloadBtn.title = "下载主题"; hint.stringValue = ""
+            descF.stringValue = L("从左侧选择一个主题查看详情。")
+            downloadBtn.title = L("下载主题"); hint.stringValue = ""
             mainThumb.image = nil; downloadBtn.isEnabled = false; applyBtn.isEnabled = false
             previews = []; page = 0; renderPage(); renderStats(nil); setRelated([])
             versionList = []
@@ -534,26 +534,26 @@ final class StoreDetailView: NSView {
             return
         }
         nameF.stringValue = t.name
-        let author = t.author.isEmpty ? "匿名" : t.author
+        let author = t.author.isEmpty ? L("匿名") : t.author
         authorName.stringValue = "by \(author)"
         authorF.stringValue = t.updated.map { "更新于 \($0)" } ?? ""
         authorKey = t.authorLogin ?? (t.author.isEmpty ? "" : t.author)
         avatar.isHidden = authorKey.isEmpty
         setAvatarButton(avatar, name: author, path: t.authorAvatar, size: 30)
-        let cat = "类型：" + t.categoryDisplay
+        let cat = L("类型：") + t.categoryDisplay
         tagsF.stringValue = t.tags.isEmpty ? cat : cat + "   #" + t.tags.joined(separator: "  #")
         renderVersions(t)
         descF.stringValue = t.description
         descExpanded = false
         descF.maximumNumberOfLines = 4
-        descMore.title = "展开全文"
+        descMore.title = L("展开全文")
         descMore.isHidden = t.description.count <= 70
         renderStats(t)
         let isEFI = t.categoryKind == .efi
         let baseLabel = isEFI ? "下载并安装…" : "下载主题"
         downloadBtn.title = t.latestVersion.map { "\(baseLabel) · v\($0)" } ?? baseLabel
         hint.stringValue = isEFI
-            ? "下载后按主窗口所选 EFI 分区安装，写入前自动备份 Resources 与 config.plist。"
+            ? L("下载后按主窗口所选 EFI 分区安装，写入前自动备份 Resources 与 config.plist。")
             : ""
         downloadBtn.isEnabled = true
         previews = t.previewPaths
@@ -763,7 +763,7 @@ final class StoreView: NSView {
 
     func load() {
         syncAddress()
-        setBusy(true, "正在获取主题列表…")
+        setBusy(true, L("正在获取主题列表…"))
         let cat = selectedCategory
         StoreClient.list(category: cat) { [weak self] result in
             DispatchQueue.main.async {
@@ -860,12 +860,12 @@ final class StoreView: NSView {
         // EFI 配置包不进主题库：直接交给主窗口，按用户所选的 EFI 分区安装。
         if t.categoryKind == .efi {
             guard case .remote(let zip) = result else {
-                status.stringValue = "EFI 配置包没有可安装的 zip"
-                detail.hint.stringValue = "请重新下载该配置包。"
+                status.stringValue = L("EFI 配置包没有可安装的 zip")
+                detail.hint.stringValue = L("请重新下载该配置包。")
                 return
             }
-            status.stringValue = "已下载 EFI 配置包，请在主窗口确认写入所选 EFI 分区。"
-            detail.hint.stringValue = "写入前会自动备份 Resources 与 config.plist。"
+            status.stringValue = L("已下载 EFI 配置包，请在主窗口确认写入所选 EFI 分区。")
+            detail.hint.stringValue = L("写入前会自动备份 Resources 与 config.plist。")
             downloaded[t.id] = nil
             detail.localTheme = nil
             renderGrid()
@@ -884,7 +884,7 @@ final class StoreView: NSView {
             case .remote(let zip):
                 let created = try ThemeLibrary.shared.importPackage(zip, name: t.name)
                 guard let first = created.first else {
-                    throw StoreError.message("压缩包中没有识别到可用主题")
+                    throw StoreError.message(L("压缩包中没有识别到可用主题"))
                 }
                 theme = first
             }
@@ -894,7 +894,7 @@ final class StoreView: NSView {
             // library (see ThemeKit.importFromDir), so no extra call here.
             renderGrid()
             status.stringValue = "已下载「\(theme.name)」到主题库，可点「应用主题」。"
-            detail.hint.stringValue = "已加入本机主题库，图标/背景已同步到素材库，点「应用主题」写入 EFI。"
+            detail.hint.stringValue = L("已加入本机主题库，图标/背景已同步到素材库，点「应用主题」写入 EFI。")
         } catch {
             status.stringValue = "下载处理失败：\(error.localizedDescription)"
             detail.hint.stringValue = error.localizedDescription
@@ -903,7 +903,7 @@ final class StoreView: NSView {
 
     @objc func applySelected() {
         guard let t = selected, let lt = downloaded[t.id] else {
-            status.stringValue = "请先下载该主题，再应用。"
+            status.stringValue = L("请先下载该主题，再应用。")
             return
         }
         onApplyTheme?(lt)
@@ -931,7 +931,7 @@ final class StoreView: NSView {
             userNameBtn.title = u.displayName + (u.isAdmin == true ? "（管理员）" : "")
             setAvatarButton(userAvatarBtn, name: u.displayName, path: u.avatar, size: 26)
         } else {
-            userNameBtn.title = "登录 / 注册"
+            userNameBtn.title = L("登录 / 注册")
             setAvatarButton(userAvatarBtn, name: "?", path: nil, size: 26)
         }
         renderGrid()
@@ -950,7 +950,7 @@ final class StoreView: NSView {
 
     private func setBusy(_ on: Bool, _ text: String? = nil) {
         busy = on
-        status.stringValue = text ?? (on ? "处理中…" : "就绪")
+        status.stringValue = text ?? (on ? L("处理中…") : L("就绪"))
         spinner.isHidden = !on
         if on { spinner.startAnimation(nil) } else { spinner.stopAnimation(nil) }
         refreshBtn.isEnabled = !on
@@ -1022,7 +1022,7 @@ final class StoreWindowController: NSWindowController, EmbeddablePanel {
         let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1120, height: 720),
                          styleMask: [.titled, .closable, .miniaturizable, .resizable],
                          backing: .buffered, defer: false)
-        w.title = "主题商店"
+        w.title = L("主题商店")
         w.minSize = NSSize(width: 880, height: 620)
         w.center()
         let size = w.contentRect(forFrameRect: w.frame).size
@@ -1130,7 +1130,7 @@ final class StoreWindowController: NSWindowController, EmbeddablePanel {
         u.onCancel = { [weak self] in self?.upload = nil }
         u.generateEFIPackage = {
             guard let app = AppDelegate.shared else {
-                return .failure(StoreError.message("主窗口未就绪，请重新打开上传面板"))
+                return .failure(StoreError.message(L("主窗口未就绪，请重新打开上传面板")))
             }
             do {
                 return .success(try app.exportEFIConfigPackageForStore())
@@ -1242,11 +1242,11 @@ final class StoreUploadView: NSView {
     override var isFlipped: Bool { true }
 
     // 分组卡片（仅作背景装饰，控件仍是本视图的直接子视图，坐标统一）
-    private let cardBasic = UploadGroupCard("基本信息")
-    private let cardType = UploadGroupCard("资源类型")
-    private let cardPkg = UploadGroupCard("资源包")
-    private let cardPrev = UploadGroupCard("预览图")
-    private let cardDesc = UploadGroupCard("详细描述")
+    private let cardBasic = UploadGroupCard(L("基本信息"))
+    private let cardType = UploadGroupCard(L("资源类型"))
+    private let cardPkg = UploadGroupCard(L("资源包"))
+    private let cardPrev = UploadGroupCard(L("预览图"))
+    private let cardDesc = UploadGroupCard(L("详细描述"))
 
     let titleF = UI.label("上传主题 / 资源到商店", size: Design.Font.headline,
                           weight: .semibold, color: StorePalette.text)
@@ -1296,15 +1296,15 @@ final class StoreUploadView: NSView {
     private func updateCategoryHint() {
         switch selectedCategory {
         case .theme:
-            categoryHint.stringValue = "完整主题：背景 + 启动项图标，可在 App 中直接应用。"
+            categoryHint.stringValue = L("完整主题：背景 + 启动项图标，可在 App 中直接应用。")
         case .icons:
-            categoryHint.stringValue = "图标区：把 .icns 启动项图标打包成 .zip，App 会识别为仅图标包。"
+            categoryHint.stringValue = L("图标区：把 .icns 启动项图标打包成 .zip，App 会识别为仅图标包。")
         case .background:
-            categoryHint.stringValue = "背景区：把 Background*.png / .icns 打包成 .zip。"
+            categoryHint.stringValue = L("背景区：把 Background*.png / .icns 打包成 .zip。")
         case .fonts:
-            categoryHint.stringValue = "字体区：把 .ttf / .otf 打包成 .zip；纯字体包下载后手动取用。"
+            categoryHint.stringValue = L("字体区：把 .ttf / .otf 打包成 .zip；纯字体包下载后手动取用。")
         case .efi:
-            categoryHint.stringValue = "EFI 配置包：从右侧已挂载的 EFI 分区生成，只含 Resources 与脱敏后的 PickerVariant；不会上传序列号 / MLB / ROM / NVRAM。"
+            categoryHint.stringValue = L("EFI 配置包：从右侧已挂载的 EFI 分区生成，只含 Resources 与脱敏后的 PickerVariant；不会上传序列号 / MLB / ROM / NVRAM。")
         case .all:
             categoryHint.stringValue = ""
         }
@@ -1451,14 +1451,14 @@ final class StoreUploadView: NSView {
         let bytes = ((try? FileManager.default.attributesOfItem(atPath: url.path))?[.size] as? NSNumber)?
             .int64Value ?? 0
         let over = bytes > 200 * 1024 * 1024
-        sizeLabel.stringValue = Self.readableSize(url) + (over ? " · 超限" : "")
+        sizeLabel.stringValue = Self.readableSize(url) + (over ? L(" · 超限") : "")
         sizeLabel.textColor = over ? StorePalette.accent : StorePalette.muted
     }
 
     private func applyPreviews(_ urls: [URL]) {
         previews = Array(urls.prefix(5))
-        prevCountF.stringValue = urls.isEmpty ? "未选择预览图"
-            : "已选 \(urls.count) 张" + (urls.count > 5 ? "（仅显示前 5 张）" : "")
+        prevCountF.stringValue = urls.isEmpty ? L("未选择预览图")
+            : "已选 \(urls.count) 张" + (urls.count > 5 ? L("（仅显示前 5 张）") : "")
         prevCountF.textColor = urls.isEmpty ? StorePalette.muted : StorePalette.text
         for (i, t) in thumbs.enumerated() {
             if i < previews.count { t.set(previews[i]); t.isHidden = false }
@@ -1490,7 +1490,7 @@ final class StoreUploadView: NSView {
     @objc private func categoryChanged() {
         // 切换类型后旧包可能不再适用（尤其 EFI 包与普通主题包结构不同）。
         package = nil
-        pkgLabel.stringValue = "未选择资源包"
+        pkgLabel.stringValue = L("未选择资源包")
         pkgLabel.textColor = StorePalette.muted
         sizeLabel.stringValue = ""
         setStatus("")
@@ -1500,21 +1500,21 @@ final class StoreUploadView: NSView {
     @objc private func choosePkg() {
         if selectedCategory == .efi {
             guard let gen = onGenerateEFI else {
-                setStatus("生成功能未就绪，请从主窗口重新打开上传面板", tone: .danger)
+                setStatus(L("生成功能未就绪，请从主窗口重新打开上传面板"), tone: .danger)
                 return
             }
-            setStatus("正在从所选 EFI 分区读取并生成脱敏配置包…")
+            setStatus(L("正在从所选 EFI 分区读取并生成脱敏配置包…"))
             switch gen() {
             case .success(let u):
                 applyPackage(u)
-                setStatus("已生成 EFI 配置包（不含机器标识）", tone: .success)
+                setStatus(L("已生成 EFI 配置包（不含机器标识）"), tone: .success)
             case .failure(let e):
                 setStatus("生成失败：\(e.localizedDescription)", tone: .danger)
             }
             return
         }
         let p = NSOpenPanel()
-        p.message = "选择资源包：.zip 资源包，或本机主题所在文件夹"
+        p.message = L("选择资源包：.zip 资源包，或本机主题所在文件夹")
         p.canChooseFiles = true; p.canChooseDirectories = true
         Design.FileType.allow(["zip"], on: p)
         p.allowsMultipleSelection = false
@@ -1525,7 +1525,7 @@ final class StoreUploadView: NSView {
 
     @objc private func choosePrev() {
         let p = NSOpenPanel()
-        p.message = "添加预览图（最多 5 张，可多选）"
+        p.message = L("添加预览图（最多 5 张，可多选）")
         p.canChooseFiles = true; p.canChooseDirectories = false
         Design.FileType.allow(["png", "jpg", "jpeg"], on: p)
         p.allowsMultipleSelection = true
@@ -1557,7 +1557,7 @@ final class StoreUploadView: NSView {
         let packs = urls.filter { !["png", "jpg", "jpeg"].contains($0.pathExtension.lowercased()) }
         if !packs.isEmpty, let first = packs.first { applyPackage(first) }
         if !images.isEmpty { applyPreviews(images) }
-        if packs.isEmpty && images.isEmpty { setStatus("未识别的文件类型", tone: .danger) }
+        if packs.isEmpty && images.isEmpty { setStatus(L("未识别的文件类型"), tone: .danger) }
         return true
     }
     override func concludeDragOperation(_ sender: NSDraggingInfo?) { dropZone.highlighted = false }
@@ -1572,7 +1572,7 @@ final class StoreUploadView: NSView {
                 .filter { !$0.isEmpty },
             category: selectedCategory.rawValue,
             package: package, previews: previews)
-        guard !spec.name.isEmpty else { setStatus("请填写主题名称", tone: .danger); return }
+        guard !spec.name.isEmpty else { setStatus(L("请填写主题名称"), tone: .danger); return }
         if spec.package == nil {
             setStatus(selectedCategory == .efi
                 ? "请先从当前 EFI 分区生成配置包" : "请先选择资源包", tone: .danger)
@@ -1581,10 +1581,10 @@ final class StoreUploadView: NSView {
         if let p = spec.package,
            let n = (try? FileManager.default.attributesOfItem(atPath: p.path))?[.size] as? NSNumber,
            n.doubleValue > 200 * 1024 * 1024 {
-            setStatus("资源包超过 200 MB 上限，请精简后重试", tone: .danger)
+            setStatus(L("资源包超过 200 MB 上限，请精简后重试"), tone: .danger)
             return
         }
-        setStatus("正在上传…")
+        setStatus(L("正在上传…"))
         setProgress(0)
         uploadBtn.isEnabled = false
         onUpload?(spec)
@@ -1617,7 +1617,7 @@ final class StoreUploadWindowController: NSWindowController {
         let size = NSSize(width: 540, height: 720)
         let w = NSWindow(contentRect: NSRect(origin: .zero, size: size),
                          styleMask: [.titled, .resizable], backing: .buffered, defer: false)
-        w.title = "上传主题 / 资源到商店"
+        w.title = L("上传主题 / 资源到商店")
         w.isReleasedWhenClosed = false
         w.minSize = NSSize(width: 480, height: 700)
         let v = StoreUploadView(frame: NSRect(origin: .zero, size: size))
@@ -1642,7 +1642,7 @@ final class StoreUploadWindowController: NSWindowController {
         StoreClient.upload(spec, progress: { [weak self] value in
             guard let self = self else { return }
             self.view.setProgress(value)
-            if value >= 1 { self.view.setStatus("正在等待服务器响应…") }
+            if value >= 1 { self.view.setStatus(L("正在等待服务器响应…")) }
         }) { [weak self] result in
             guard let self = self else { return }
             DispatchQueue.main.async {

@@ -21,6 +21,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 self?.mainWindow?.openBootSim()
             }
         }
+        // Optional boot-theme rotation (opt-in, at most once per boot session).
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { [weak self] in
+            self?.mainWindow?.startRotationIfNeeded()
+        }
         if !pendingFiles.isEmpty {
             let files = pendingFiles
             pendingFiles.removeAll()
@@ -138,6 +142,29 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     cv.layoutSubtreeIfNeeded()
                     self?.dump(cv, to: base + "_editor.txt")
                     self?.snapshot(cv, to: base + "_editor.png")
+                }
+            }
+        }
+        // 开机音效素材库验证：把已安装主题里的音效补进素材库后退出。
+        if args.contains("--importsounds") {
+            let added = self.mainWindow?.debugImportThemeSounds() ?? 0
+            let report = "theme sounds imported=\(added)\n"
+            try? report.write(to: URL(fileURLWithPath: base + "_importsounds.txt"),
+                              atomically: true, encoding: .utf8)
+            NSApp.terminate(nil)
+            return
+        }
+        // 素材库「开机音效」面板渲染验证。
+        if args.contains("--assets") {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { [weak self] in
+                self?.mainWindow?.debugOpenAssetLibrary(chimeRow: 0)
+                DispatchQueue.main.asyncAfter(deadline: .now() + 1.4) {
+                    guard let cv = self?.mainWindow?.window?.contentView else { return }
+                    cv.displayIfNeeded()
+                    cv.layoutSubtreeIfNeeded()
+                    self?.dump(cv, to: base + "_assets.txt")
+                    self?.snapshot(cv, to: base + "_assets.png")
+                    NSApp.terminate(nil)
                 }
             }
         }
@@ -297,10 +324,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     self?.dump(cv, to: base + "_profileedit.txt")
                     self?.snapshot(cv, to: base + "_profileedit.png")
                 }
-                let dummy = StoreTheme(id: "t_layout", name: "布局验证主题", author: "调试",
+                let dummy = StoreTheme(id: "t_layout", name: L("布局验证主题"), author: L("调试"),
                                        authorLogin: "ocdebug01", authorAvatar: nil,
-                                       description: "布局验证", version: "1.0", tags: [],
-                                       category: "theme", categoryLabel: "完整主题",
+                                       description: L("布局验证"), version: "1.0", tags: [],
+                                       category: "theme", categoryLabel: L("完整主题"),
                                        thumbnail: nil, download: nil, sizeText: "1 MB",
                                        updated: nil, downloads: 0, commentCount: 0,
                                        previews: nil, cover: nil, versions: nil,
@@ -332,7 +359,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                         samples += images(in: t)
                     }
                 }
-                up.applyPrefill(name: "布局验证主题", description: "这是一段用于验证描述框换行的示例文本。\n第二行内容。",
+                up.applyPrefill(name: L("布局验证主题"), description: "这是一段用于验证描述框换行的示例文本。\n第二行内容。",
                                 package: samples.first, previews: Array(samples.prefix(5)))
                 up.showWindow(nil)
                 // 缩略图是后台 CGImageSource 解码，延迟再截图才能看到真实壁纸。
@@ -706,7 +733,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 self?.mainWindow?.debugOpenDesign()
                 DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) {
                     guard let mw = self?.mainWindow else { return }
-                    mw.debugDesignAddText("可视化编辑验证")
+                    mw.debugDesignAddText(L("可视化编辑验证"))
                     mw.debugDesignMove(dx: 0.05, dy: -0.08)
                     mw.debugDesignResize(dw: 0.10, dh: 0.04)
                     mw.debugDesignFont("Helvetica Neue", size: 40)
@@ -786,6 +813,43 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             try? report.write(toFile: base + "_aibgtest.txt", atomically: true, encoding: .utf8)
             exit(0)
         }
+        // 修复被 GTA 背景污染的「森林 · 浮光」主题：--fixforestbg
+        // 这些主题是本地引擎生成的，但 Background.icns 变成了 GTA 图。
+        // 用同一个提示词 + 固定 seed 重新渲染真正的森林壁纸，逐个替换。
+        if args.contains("--fixforestbg") {
+            var report = "fix forest background\n"
+            let fm = FileManager.default
+            let ids = ["t_4ba62581", "t_c771e039", "t_60bbb0c1", "t_75791d87"]
+            let d = AIThemeEngine.design(
+                prompt: "雨后森林，苔绿与薄雾，同心光环", seed: 20261206)
+            guard let wall = AIThemeRenderer.wallpaper(d) else {
+                report += "ERROR wallpaper nil\n"
+                try? report.write(toFile: base + "_fixforestbg.txt", atomically: true, encoding: .utf8)
+                exit(0)
+            }
+            let icns = try? ICNSConverter.icns(fromPNG: wall, size1x: (1600, 900), fit: .contain)
+            report += "wallpaperBytes=\(wall.count) icnsBytes=\(icns?.count ?? 0)\n"
+            if let data = icns {
+                for id in ids {
+                    let dir = Paths.themes.appendingPathComponent(id, isDirectory: true)
+                    let dst = dir.appendingPathComponent("Background.icns")
+                    guard fm.fileExists(atPath: dir.path) else {
+                        report += "\(id): MISSING\n"; continue
+                    }
+                    let bak = dir.appendingPathComponent("Background.icns.gta-bak")
+                    if !fm.fileExists(atPath: bak.path) { try? fm.copyItem(at: dst, to: bak) }
+                    do {
+                        try data.write(to: dst, options: .atomic)
+                        report += "\(id): OK \(data.count)\n"
+                    } catch {
+                        report += "\(id): ERROR \(error.localizedDescription)\n"
+                    }
+                }
+            }
+            try? report.write(toFile: base + "_fixforestbg.txt", atomically: true, encoding: .utf8)
+            print(report)
+            exit(0)
+        }
         // Magpie 模型读取验证：--magpiemodels
         // 直接访问本机 Magpie 网关的 /v1/models，验证预设地址与解析逻辑。
         if args.contains("--magpiemodels") {
@@ -857,6 +921,72 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             snapshot(panel, to: base + "_aisettings.png")
             exit(0)
         }
+        // Rotation logic self-test: --rotationlogic <base>
+        if args.contains("--rotationlogic") {
+            var report = ""
+            let tmp = URL(fileURLWithPath: base + "_rotation_store.json")
+            try? FileManager.default.removeItem(at: tmp)
+            let store = RotationStore(dataURL: tmp)
+            var s = RotationSettings()
+            s.enabled = true
+            s.themeIds = ["t_a", "t_b", "t_c"]
+            s.index = 0
+            s.device = "disk0s1"
+            s.mountPoint = "/Volumes/EFI"
+            store.replace(s)
+            let r1 = RotationStore(dataURL: tmp)
+            report += "RELOAD_ENABLED=\(r1.settings.enabled)\n"
+            report += "RELOAD_IDS=\(r1.settings.themeIds.joined(separator: ","))\n"
+            // Pure index progression on a detached store (never touch the
+            // singleton so the self-test cannot pollute real rotation.json).
+            var probe = r1.settings
+            let pool = ThemeLibrary.shared.themes
+            var order: [String] = []
+            for _ in 0..<4 {
+                let i = ((probe.index % probe.themeIds.count) + probe.themeIds.count) % probe.themeIds.count
+                let id = probe.themeIds[i]
+                if let t = pool.first(where: { $0.id == id }) { order.append(t.id) }
+                probe.index = (probe.index + 1) % probe.themeIds.count
+            }
+            report += "ORDER=\(order.joined(separator: "->"))\n"
+            report += "INDEX_AFTER_4=\(probe.index)\n"
+            report += "BOOT_TOKEN_NONEMPTY=\(!RotationEngine.bootToken().isEmpty)\n"
+            report += "PLIST_LABEL=\(RotationLaunchAgent.label)\n"
+            report += "PLIST_PATH=\(RotationLaunchAgent.plistURL.path)\n"
+            try? report.write(toFile: base + "_rotationlogic.txt", atomically: true, encoding: .utf8)
+            exit(0)
+        }
+        // Boot rotation settings panel layout verification: --rotation
+        if args.contains("--rotation") {
+            let panel = RotationRootView(frame: NSRect(x: 0, y: 0, width: 640, height: 860))
+            // Populate representative text so the snapshot shows real layout.
+            panel.enableChk.state = .on
+            panel.intro.stringValue = """
+            开启后会在每次开机时自动把下一个主题写入 EFI，重启后生效。\
+            需要管理员授权，并且会先自动备份现有 Resources 与 config.plist。
+            """
+            panel.launchStatus.stringValue = L("登录项：未启用")
+            panel.partitionInfo.stringValue = "disk0s1\n/Volumes/EFI"
+            panel.stateInfo.stringValue = """
+            轮放主题：3 套
+            下一个主题：晨光双音
+            上次轮放：2026-12-06 08:30:00 · 极简清脆
+            登录项：未启用
+            """
+            panel.footer.stringValue = """
+            同一开机周期内只会轮放一次；关闭开关会同时移除登录项，不再自动启动。\
+            写入失败不会推进顺序，下次开机仍会重试同一个主题。
+            """
+            panel.layoutSubtreeIfNeeded()
+            let host = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 640, height: 860),
+                                styleMask: [.titled], backing: .buffered, defer: false)
+            host.contentView = panel
+            host.displayIfNeeded()
+            panel.layoutSubtreeIfNeeded()
+            dump(panel, to: base + "_rotation.txt")
+            snapshot(panel, to: base + "_rotation.png")
+            exit(0)
+        }
         DispatchQueue.main.asyncAfter(deadline: .now() + 7) { [weak self] in
             guard let self = self, let w = self.mainWindow?.window else { return }
             NSApp.activate(ignoringOtherApps: true)
@@ -919,13 +1049,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             "• \(s.operation.label) · \(s.phase.rawValue) · \(s.updatedAt)\n  \(s.device) \(s.mountPoint)"
         }.joined(separator: "\n")
         let a = NSAlert()
-        a.messageText = "检测到未完成的 EFI 写入"
+        a.messageText = L("检测到未完成的 EFI 写入")
         a.informativeText = "上次写入没有走到读回验证，无法确认 EFI 当前状态。请先用备份列表检查 / 恢复，再继续写入。\n\n"
             + detail + (pending.count > 3 ? "\n\n还有 \(pending.count - 3) 条记录" : "")
         a.alertStyle = .warning
-        a.addButton(withTitle: "知道了")
-        a.addButton(withTitle: "打开状态目录")
-        a.addButton(withTitle: "我已检查，清除提示")
+        a.addButton(withTitle: L("知道了"))
+        a.addButton(withTitle: L("打开状态目录"))
+        a.addButton(withTitle: L("我已检查，清除提示"))
 
         func handle(_ r: NSApplication.ModalResponse) {
             if r == .alertSecondButtonReturn {
@@ -966,13 +1096,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         menu.addItem(appItem)
         let appMenu = NSMenu()
         appItem.submenu = appMenu
-        appMenu.addItem(withTitle: "关于 OC Theme Studio", action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)), keyEquivalent: "")
+        appMenu.addItem(withTitle: L("关于 OC Theme Studio"), action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)), keyEquivalent: "")
         appMenu.addItem(.separator())
-        appMenu.addItem(NSMenuItem(title: "检查更新…", action: #selector(checkUpdateAction(_:)), keyEquivalent: ""))
-        let channelItem = NSMenuItem(title: "更新通道", action: nil, keyEquivalent: "")
+        appMenu.addItem(NSMenuItem(title: L("检查更新…"), action: #selector(checkUpdateAction(_:)), keyEquivalent: ""))
+        let channelItem = NSMenuItem(title: L("更新通道"), action: nil, keyEquivalent: "")
         let channelMenu = NSMenu()
         for ch in [UpdateChannel.server, UpdateChannel.github] {
-            let mi = NSMenuItem(title: ch.label, action: #selector(switchUpdateChannel(_:)), keyEquivalent: "")
+            let mi = NSMenuItem(title: L(ch.label), action: #selector(switchUpdateChannel(_:)), keyEquivalent: "")
             mi.representedObject = ch.rawValue
             mi.state = AppUpdater.channel == ch ? .on : .off
             channelMenu.addItem(mi)
@@ -980,47 +1110,70 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         channelItem.submenu = channelMenu
         appMenu.addItem(channelItem)
         appMenu.addItem(.separator())
-        appMenu.addItem(withTitle: "隐藏 OC Theme Studio", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
+        appMenu.addItem(withTitle: L("隐藏 OC Theme Studio"), action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
         appMenu.addItem(.separator())
-        let quit = NSMenuItem(title: "退出 OC Theme Studio", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        let quit = NSMenuItem(title: L("退出 OC Theme Studio"), action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         appMenu.addItem(quit)
 
         let fileItem = NSMenuItem()
         menu.addItem(fileItem)
-        let fileMenu = NSMenu(title: "文件")
+        let fileMenu = NSMenu(title: L("文件"))
         fileItem.submenu = fileMenu
-        fileMenu.addItem(NSMenuItem(title: "导入主题包…", action: #selector(importZip(_:)), keyEquivalent: "o"))
-        fileMenu.addItem(NSMenuItem(title: "导入文件夹…", action: #selector(importFolder(_:)), keyEquivalent: "O"))
+        fileMenu.addItem(NSMenuItem(title: L("导入主题包…"), action: #selector(importZip(_:)), keyEquivalent: "o"))
+        fileMenu.addItem(NSMenuItem(title: L("导入文件夹…"), action: #selector(importFolder(_:)), keyEquivalent: "O"))
         fileMenu.addItem(.separator())
-        fileMenu.addItem(NSMenuItem(title: "编辑选中主题…", action: #selector(editTheme(_:)), keyEquivalent: "e"))
-        fileMenu.addItem(NSMenuItem(title: "可视化设计…", action: #selector(designTheme(_:)), keyEquivalent: "d"))
-        fileMenu.addItem(NSMenuItem(title: "重命名主题…", action: #selector(renameThemeAction(_:)), keyEquivalent: ""))
-        fileMenu.addItem(NSMenuItem(title: "修复主题目录", action: #selector(repairThemeAction(_:)), keyEquivalent: ""))
-        fileMenu.addItem(NSMenuItem(title: "识别系统启动项…", action: #selector(bootScanAction(_:)), keyEquivalent: "b"))
-        fileMenu.addItem(NSMenuItem(title: "新建主题…", action: #selector(newTheme(_:)), keyEquivalent: "n"))
-        fileMenu.addItem(NSMenuItem(title: "移除选中主题", action: #selector(removeTheme(_:)), keyEquivalent: "\u{8}"))
+        fileMenu.addItem(NSMenuItem(title: L("编辑选中主题…"), action: #selector(editTheme(_:)), keyEquivalent: "e"))
+        fileMenu.addItem(NSMenuItem(title: L("可视化设计…"), action: #selector(designTheme(_:)), keyEquivalent: "d"))
+        fileMenu.addItem(NSMenuItem(title: L("重命名主题…"), action: #selector(renameThemeAction(_:)), keyEquivalent: ""))
+        fileMenu.addItem(NSMenuItem(title: L("修复主题目录"), action: #selector(repairThemeAction(_:)), keyEquivalent: ""))
+        fileMenu.addItem(NSMenuItem(title: L("识别系统启动项…"), action: #selector(bootScanAction(_:)), keyEquivalent: "b"))
+        fileMenu.addItem(NSMenuItem(title: L("新建主题…"), action: #selector(newTheme(_:)), keyEquivalent: "n"))
+        fileMenu.addItem(NSMenuItem(title: L("移除选中主题"), action: #selector(removeTheme(_:)), keyEquivalent: "\u{8}"))
         fileMenu.addItem(.separator())
-        fileMenu.addItem(NSMenuItem(title: "图片转 ICNS…", action: #selector(convertImage(_:)), keyEquivalent: "i"))
-        fileMenu.addItem(NSMenuItem(title: "重新扫描 EFI", action: #selector(scanEFI(_:)), keyEquivalent: "r"))
+        fileMenu.addItem(NSMenuItem(title: L("图片转 ICNS…"), action: #selector(convertImage(_:)), keyEquivalent: "i"))
+        fileMenu.addItem(NSMenuItem(title: L("重新扫描 EFI"), action: #selector(scanEFI(_:)), keyEquivalent: "r"))
         fileMenu.addItem(.separator())
-        fileMenu.addItem(NSMenuItem(title: "关闭窗口", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w"))
+        fileMenu.addItem(NSMenuItem(title: L("关闭窗口"), action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w"))
 
         let toolsItem = NSMenuItem()
         menu.addItem(toolsItem)
-        let toolsMenu = NSMenu(title: "工具")
+        let toolsMenu = NSMenu(title: L("工具"))
         toolsItem.submenu = toolsMenu
-        toolsMenu.addItem(NSMenuItem(title: "AI 一键生成主题…", action: #selector(openAIThemeMenu(_:)), keyEquivalent: "g"))
-        toolsMenu.addItem(NSMenuItem(title: "图标 / 壁纸素材库…", action: #selector(openAssetLibraryMenu(_:)), keyEquivalent: "k"))
-        toolsMenu.addItem(NSMenuItem(title: "真实 QEMU 引导…", action: #selector(openBootSimMenu(_:)), keyEquivalent: ""))
-        toolsMenu.addItem(NSMenuItem(title: "主题商店…", action: #selector(openStoreMenu(_:)), keyEquivalent: ""))
+        toolsMenu.addItem(NSMenuItem(title: L("AI 一键生成主题…"), action: #selector(openAIThemeMenu(_:)), keyEquivalent: "g"))
+        toolsMenu.addItem(NSMenuItem(title: L("图标 / 壁纸素材库…"), action: #selector(openAssetLibraryMenu(_:)), keyEquivalent: "k"))
+        toolsMenu.addItem(NSMenuItem(title: L("真实 QEMU 引导…"), action: #selector(openBootSimMenu(_:)), keyEquivalent: ""))
+        toolsMenu.addItem(NSMenuItem(title: L("主题商店…"), action: #selector(openStoreMenu(_:)), keyEquivalent: ""))
+        toolsMenu.addItem(NSMenuItem(title: L("开机主题轮放…"), action: #selector(openRotationMenu(_:)), keyEquivalent: ""))
+        // App chrome theme switcher (Aero / macOS 26)
+        let themeItem = NSMenuItem(title: L("外观主题"), action: nil, keyEquivalent: "")
+        let themeMenu = NSMenu()
+        for kind in AppThemeKind.allCases {
+            let mi = NSMenuItem(title: L(kind.label), action: #selector(switchAppTheme(_:)), keyEquivalent: "")
+            mi.representedObject = kind.rawValue
+            mi.state = AppTheme.shared.current == kind ? .on : .off
+            themeMenu.addItem(mi)
+        }
+        themeItem.submenu = themeMenu
+        toolsMenu.addItem(themeItem)
+        // Interface language switcher (follow system / zh / ja / ko / en)
+        let langItem = NSMenuItem(title: L("语言"), action: nil, keyEquivalent: "")
+        let langMenu = NSMenu()
+        for lang in AppLanguage.allCases {
+            let mi = NSMenuItem(title: LName(lang), action: #selector(switchAppLanguage(_:)), keyEquivalent: "")
+            mi.representedObject = lang.rawValue
+            mi.state = L10n.shared.setting == lang ? .on : .off
+            langMenu.addItem(mi)
+        }
+        langItem.submenu = langMenu
+        toolsMenu.addItem(langItem)
         toolsMenu.addItem(NSMenuItem.separator())
-        toolsMenu.addItem(NSMenuItem(title: "批量删除主题…", action: #selector(openBatchDeleteMenu(_:)), keyEquivalent: ""))
+        toolsMenu.addItem(NSMenuItem(title: L("批量删除主题…"), action: #selector(openBatchDeleteMenu(_:)), keyEquivalent: ""))
 
         let helpItem = NSMenuItem()
         menu.addItem(helpItem)
-        let helpMenu = NSMenu(title: "帮助")
+        let helpMenu = NSMenu(title: L("帮助"))
         helpItem.submenu = helpMenu
-        helpMenu.addItem(NSMenuItem(title: "使用说明", action: #selector(showHelp(_:)), keyEquivalent: "?"))
+        helpMenu.addItem(NSMenuItem(title: L("使用说明"), action: #selector(showHelp(_:)), keyEquivalent: "?"))
 
         NSApp.mainMenu = menu
         // Actions target the delegate (responder chain reaches it).
@@ -1054,6 +1207,49 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     @objc func openBatchDeleteMenu(_ sender: Any?) { mainWindow?.openBatchDelete() }
     @objc func openAssetLibraryMenu(_ sender: Any?) { mainWindow?.openAssetLibrary() }
     @objc func openAIThemeMenu(_ sender: Any?) { mainWindow?.openAIThemeGenerator() }
+    @objc func openRotationMenu(_ sender: Any?) { mainWindow?.openRotationSettings() }
+
+    /// Switch the app's chrome theme. The visual palette is read at view-build
+    /// time, so the main window is rebuilt to apply it everywhere at once.
+    @objc func switchAppTheme(_ sender: NSMenuItem) {
+        guard let raw = sender.representedObject as? String,
+              let kind = AppThemeKind(rawValue: raw) else { return }
+        guard kind != AppTheme.shared.current else { return }
+        AppTheme.shared.set(kind)
+        // Reflect checkmarks immediately.
+        if let menu = sender.menu {
+            for item in menu.items {
+                item.state = (item.representedObject as? String) == raw ? .on : .off
+            }
+        }
+        rebuildMainWindowForThemePublic()
+    }
+
+    /// Switch the interface language. Like the chrome theme, captions are
+    /// resolved when views are built, so the main window is rebuilt.
+    @objc func switchAppLanguage(_ sender: NSMenuItem) {
+        guard let raw = sender.representedObject as? String,
+              let lang = AppLanguage(rawValue: raw) else { return }
+        guard lang != L10n.shared.setting else { return }
+        L10n.shared.set(lang)
+        if let menu = sender.menu {
+            for item in menu.items {
+                item.state = (item.representedObject as? String) == raw ? .on : .off
+            }
+        }
+        rebuildMainWindowForThemePublic()
+    }
+
+    func rebuildMainWindowForThemePublic() {
+        // MainWindowController.setup() reloads state.json (themeId, options)
+        // and rescans EFI, so a fresh controller restores the working context.
+        mainWindow?.window?.close()
+        mainWindow = nil
+        let controller = MainWindowController()
+        mainWindow = controller
+        controller.showWindow(nil)
+        NSApp.activate(ignoringOtherApps: true)
+    }
 
     /// Forward a store-downloaded theme to the main window's apply flow.
     func applyThemeFromStore(_ theme: Theme) {

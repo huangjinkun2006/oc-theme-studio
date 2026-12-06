@@ -19,7 +19,7 @@ final class BootEntryRowView: NSTableCellView {
         thumb.imageScaling = .scaleProportionallyUpOrDown
         nameField.bezelStyle = .roundedBezel
         nameField.font = NSFont.systemFont(ofSize: 12)
-        nameField.placeholderString = "启动项名称（留空用图标默认名）"
+        nameField.placeholderString = L("启动项名称（留空用图标默认名）")
         logoBtn.font = NSFont.systemFont(ofSize: 11)
         for v in [thumb, nameField, logoBtn, removeBtn] as [NSView] { addSubview(v) }
     }
@@ -197,7 +197,7 @@ final class BootEntrySheetController: NSWindowController, NSTableViewDataSource,
         table = p.1
         let win = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 580, height: 460),
                            styleMask: [.titled], backing: .buffered, defer: false)
-        win.title = "编辑启动项"
+        win.title = L("编辑启动项")
         super.init(window: win)
         win.delegate = self
         buildUI()
@@ -207,7 +207,7 @@ final class BootEntrySheetController: NSWindowController, NSTableViewDataSource,
 
     private func buildUI() {
         guard let content = window?.contentView else { return }
-        header.stringValue = "预览只显示下列启动项（素材页仍显示全部图标）。名字与 Logo 都可直接改。"
+        header.stringValue = L("预览只显示下列启动项（素材页仍显示全部图标）。名字与 Logo 都可直接改。")
         for v in [header, scroll, addBtn, resetBtn, writeBtn, doneBtn] as [NSView] { content.addSubview(v) }
         let w = content.bounds.width, h = content.bounds.height
         header.frame = NSRect(x: 16, y: h - 30, width: w - 32, height: 16)
@@ -251,7 +251,7 @@ final class BootEntrySheetController: NSWindowController, NSTableViewDataSource,
         a.messageText = title
         a.informativeText = error.localizedDescription
         a.alertStyle = .critical
-        a.addButton(withTitle: "好")
+        a.addButton(withTitle: L("好"))
         a.beginSheetModal(for: w, completionHandler: nil)
     }
 
@@ -321,7 +321,7 @@ final class BootEntrySheetController: NSWindowController, NSTableViewDataSource,
             try setThemeBootEntryName(themeDir, index: row, name: name)
             afterMutation(relabelOnly: true)
         } catch {
-            fail("修改启动项名字失败", error)
+            fail(L("修改启动项名字失败"), error)
         }
     }
 
@@ -337,7 +337,7 @@ final class BootEntrySheetController: NSWindowController, NSTableViewDataSource,
                 try setThemeBootEntryLogo(self.themeDir, index: row, stem: icon.name)
                 self.afterMutation()
             } catch {
-                self.fail("更换 Logo 失败", error)
+                self.fail(L("更换 Logo 失败"), error)
             }
         }
         picker.onClose = { [weak self] in self?.logoPicker = nil }
@@ -352,21 +352,21 @@ final class BootEntrySheetController: NSWindowController, NSTableViewDataSource,
             try removeThemeBootEntry(themeDir, index: row)
             afterMutation()
         } catch {
-            fail("删除启动项失败", error)
+            fail(L("删除启动项失败"), error)
         }
     }
 
     @objc private func addEntry() {
         guard let t = Theme(dir: themeDir), !t.icons.isEmpty else { return }
         let picker = BootEntryLogoPicker(themeDir: themeDir, icons: t.icons,
-                                         title: "添加启动项 · 选择 Logo")
+                                         title: L("添加启动项 · 选择 Logo"))
         picker.onPick = { [weak self] icon in
             guard let self = self else { return }
             do {
                 try addThemeBootEntry(self.themeDir, stem: icon.name)
                 self.afterMutation()
             } catch {
-                self.fail("添加启动项失败", error)
+                self.fail(L("添加启动项失败"), error)
             }
         }
         picker.onClose = { [weak self] in self?.logoPicker = nil }
@@ -379,7 +379,7 @@ final class BootEntrySheetController: NSWindowController, NSTableViewDataSource,
             try resetThemeBootEntries(themeDir)
             afterMutation()
         } catch {
-            fail("恢复默认失败", error)
+            fail(L("恢复默认失败"), error)
         }
     }
 
@@ -392,12 +392,12 @@ final class BootEntrySheetController: NSWindowController, NSTableViewDataSource,
         let plan = planBootNameWrites(themeDir: themeDir)
         guard !plan.items.isEmpty else {
             let a = NSAlert()
-            a.messageText = "没有可写入的启动项"
+            a.messageText = L("没有可写入的启动项")
             a.informativeText = plan.skips.isEmpty
-                ? "主题里没有匹配到真实磁盘启动项。"
+                ? L("主题里没有匹配到真实磁盘启动项。")
                 : plan.skips.joined(separator: "\n")
             a.alertStyle = .warning
-            a.addButton(withTitle: "好")
+            a.addButton(withTitle: L("好"))
             a.beginSheetModal(for: w, completionHandler: nil)
             return
         }
@@ -419,11 +419,11 @@ final class BootEntrySheetController: NSWindowController, NSTableViewDataSource,
             lines.append("⚠️ 含中文等非 ASCII 字符：OpenCore 按 ASCII 读取该文件，开机菜单可能乱码，建议用英文/数字名字。")
         }
         let a = NSAlert()
-        a.messageText = "写入名字到真实 OpenCore？"
+        a.messageText = L("写入名字到真实 OpenCore？")
         a.informativeText = lines.joined(separator: "\n")
         a.alertStyle = .warning
-        a.addButton(withTitle: "写入")
-        a.addButton(withTitle: "取消")
+        a.addButton(withTitle: L("写入"))
+        a.addButton(withTitle: L("取消"))
         a.beginSheetModal(for: w) { [weak self] resp in
             guard resp == .alertFirstButtonReturn, let self = self else { return }
             self.runWrite(plan)
@@ -439,10 +439,10 @@ final class BootEntrySheetController: NSWindowController, NSTableViewDataSource,
                 guard let self = self else { return }
                 self.writeBtn.isEnabled = true
                 let a = NSAlert()
-                a.messageText = r.ok ? "写入完成" : "写入未完成"
+                a.messageText = r.ok ? L("写入完成") : L("写入未完成")
                 a.informativeText = r.message
                 a.alertStyle = r.ok ? .informational : .critical
-                a.addButton(withTitle: "好")
+                a.addButton(withTitle: L("好"))
                 a.beginSheetModal(for: w, completionHandler: nil)
             }
         }

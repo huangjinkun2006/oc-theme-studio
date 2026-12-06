@@ -10,7 +10,7 @@ private final class StoreAccountView: NSView {
     /// 本视图 layout() 按「从上往下」算 y 坐标，必须 flipped；
     /// 否则整张表单会上下颠倒（按钮跑到顶上、切换器掉到底部）。
     override var isFlipped: Bool { true }
-    let seg = NSSegmentedControl(labels: ["登录", "注册"], trackingMode: .selectOne,
+    let seg = NSSegmentedControl(labels: [L("登录"), L("注册")], trackingMode: .selectOne,
                                  target: nil, action: nil)
     let userF = UI.field("用户名（2-20 位中文 / 字母 / 数字）")
     let nickF = UI.field("昵称（展示用，可留空）")
@@ -27,8 +27,8 @@ private final class StoreAccountView: NSView {
             f.bezelStyle = .roundedBezel
             f.frame.size.height = 24
         }
-        passF.placeholderString = "密码"
-        pass2F.placeholderString = "确认密码"
+        passF.placeholderString = L("密码")
+        pass2F.placeholderString = L("确认密码")
         // 错误 / 状态提示允许折两行，否则长提示会被截尾。
         msg.lineBreakMode = .byWordWrapping
         msg.maximumNumberOfLines = 2
@@ -70,7 +70,7 @@ final class StoreAccountWindowController: NSWindowController {
         let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 390, height: 330),
                          styleMask: [.titled, .closable, .miniaturizable],
                          backing: .buffered, defer: false)
-        w.title = "登录 / 注册"
+        w.title = L("登录 / 注册")
         w.center()
         w.contentView = v
         super.init(window: w)
@@ -89,7 +89,7 @@ final class StoreAccountWindowController: NSWindowController {
         let registering = v.seg.selectedSegment == 1
         v.nickF.isHidden = !registering
         v.pass2F.isHidden = !registering
-        v.submitBtn.title = registering ? "注册" : "登录"
+        v.submitBtn.title = registering ? L("注册") : L("登录")
         v.msg.stringValue = ""
         // 登录形态比注册少两个输入框，窗口跟着收短，别在底部留一大片空白。
         let h: CGFloat = registering ? 330 : 252
@@ -130,17 +130,17 @@ final class StoreAccountWindowController: NSWindowController {
         let name = v.userF.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
         let pwd = v.passF.stringValue
         guard !name.isEmpty, !pwd.isEmpty else {
-            v.msg.stringValue = "请输入用户名和密码"
+            v.msg.stringValue = L("请输入用户名和密码")
             return
         }
         let registering = v.seg.selectedSegment == 1
         if registering && pwd != v.pass2F.stringValue {
-            v.msg.stringValue = "两次输入的密码不一致"
+            v.msg.stringValue = L("两次输入的密码不一致")
             return
         }
         busy = true
         v.submitBtn.isEnabled = false
-        v.msg.stringValue = registering ? "正在注册…" : "正在登录…"
+        v.msg.stringValue = registering ? L("正在注册…") : L("正在登录…")
         let done: (Result<StoreUser, Error>) -> Void = { [weak self] result in
             DispatchQueue.main.async {
                 guard let self = self else { return }
@@ -200,8 +200,8 @@ private final class StoreProfileEditView: NSView {
             f.bezelStyle = .roundedBezel
             f.frame.size.height = 24
         }
-        oldPwdF.placeholderString = "原密码"
-        newPwdF.placeholderString = "新密码（6-64 位）"
+        oldPwdF.placeholderString = L("原密码")
+        newPwdF.placeholderString = L("新密码（6-64 位）")
         for v in [avatarBtn, pickBtn, clearBtn, loginF, nickF, bioF,
                   pwdHint, oldPwdF, newPwdF, msg, cancelBtn, saveBtn] as [NSView] {
             addSubview(v)
@@ -239,7 +239,7 @@ final class StoreProfileEditWindowController: NSWindowController {
         let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 420, height: 430),
                          styleMask: [.titled, .closable, .miniaturizable],
                          backing: .buffered, defer: false)
-        w.title = "编辑个人资料"
+        w.title = L("编辑个人资料")
         w.center()
         w.contentView = v
         super.init(window: w)
@@ -269,16 +269,16 @@ final class StoreProfileEditWindowController: NSWindowController {
         panel.canChooseDirectories = false
         panel.allowsMultipleSelection = false
         Design.FileType.allow(["png", "jpg", "jpeg", "webp", "gif"], on: panel)
-        panel.message = "选择头像图片（不超过 2 MB）"
+        panel.message = L("选择头像图片（不超过 2 MB）")
         panel.beginSheetModal(for: win) { [weak self] resp in
             guard let self = self, resp == .OK, let url = panel.url else { return }
-            self.v.msg.stringValue = "正在上传头像…"
+            self.v.msg.stringValue = L("正在上传头像…")
             StoreClient.uploadAvatar(fileURL: url) { [weak self] result in
                 DispatchQueue.main.async {
                     guard let self = self else { return }
                     switch result {
                     case .success(let u):
-                        self.v.msg.stringValue = "头像已更新"
+                        self.v.msg.stringValue = L("头像已更新")
                         setAvatarButton(self.v.avatarBtn, name: u.displayName,
                                         path: u.avatar, size: 56)
                         self.onDone?()
@@ -291,13 +291,13 @@ final class StoreProfileEditWindowController: NSWindowController {
     }
 
     @objc private func clearAvatar() {
-        v.msg.stringValue = "正在移除…"
+        v.msg.stringValue = L("正在移除…")
         StoreClient.deleteAvatar { [weak self] result in
             DispatchQueue.main.async {
                 guard let self = self else { return }
                 switch result {
                 case .success(let u):
-                    self.v.msg.stringValue = "已恢复默认头像"
+                    self.v.msg.stringValue = L("已恢复默认头像")
                     setAvatarButton(self.v.avatarBtn, name: u.displayName, path: nil, size: 56)
                     self.onDone?()
                 case .failure(let err):
@@ -314,14 +314,14 @@ final class StoreProfileEditWindowController: NSWindowController {
         let bio = v.bioF.stringValue.trimmingCharacters(in: .whitespaces)
         let oldPwd = v.oldPwdF.stringValue
         let newPwd = v.newPwdF.stringValue
-        guard !login.isEmpty else { v.msg.stringValue = "用户名不能为空"; return }
+        guard !login.isEmpty else { v.msg.stringValue = L("用户名不能为空"); return }
         if !newPwd.isEmpty && newPwd.count < 6 {
-            v.msg.stringValue = "新密码至少 6 位"
+            v.msg.stringValue = L("新密码至少 6 位")
             return
         }
         busy = true
         v.saveBtn.isEnabled = false
-        v.msg.stringValue = "正在保存…"
+        v.msg.stringValue = L("正在保存…")
         StoreClient.updateProfile(login: login, nick: nick, bio: bio,
                                   oldPassword: oldPwd, newPassword: newPwd) { [weak self] result in
             DispatchQueue.main.async {
@@ -376,7 +376,7 @@ private final class StoreProfileContent: NSView {
     required init?(coder: NSCoder) { fatalError("init(coder:) unsupported") }
 
     func render(_ p: StoreProfile) {
-        let nick = p.nick ?? p.login ?? "用户"
+        let nick = p.nick ?? p.login ?? L("用户")
         nameF.stringValue = nick
         loginF.stringValue = "@" + (p.login ?? "")
         bioF.stringValue = p.bio ?? ""
@@ -497,7 +497,7 @@ final class StoreUserProfileWindowController: NSWindowController {
         let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 680, height: 620),
                          styleMask: [.titled, .closable, .miniaturizable, .resizable],
                          backing: .buffered, defer: false)
-        w.title = "用户主页"
+        w.title = L("用户主页")
         w.minSize = NSSize(width: 480, height: 360)
         w.center()
         let root = self.root
@@ -518,7 +518,7 @@ final class StoreUserProfileWindowController: NSWindowController {
                 switch result {
                 case .success(let p):
                     self.content.render(p)
-                    self.root.status.stringValue = "主页加载完成"
+                    self.root.status.stringValue = L("主页加载完成")
                 case .failure(let err):
                     self.root.status.stringValue = "加载失败：\(err.localizedDescription)"
                 }
@@ -577,7 +577,7 @@ final class StoreVersionUploadWindowController: NSWindowController {
         let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 430, height: 260),
                          styleMask: [.titled, .closable, .miniaturizable],
                          backing: .buffered, defer: false)
-        w.title = "上传新版本"
+        w.title = L("上传新版本")
         w.center()
         w.contentView = v
         super.init(window: w)
@@ -601,7 +601,7 @@ final class StoreVersionUploadWindowController: NSWindowController {
         panel.canChooseDirectories = false
         panel.allowsMultipleSelection = false
         Design.FileType.allow(["zip"], on: panel)
-        panel.message = "选择新版本的主题包 .zip"
+        panel.message = L("选择新版本的主题包 .zip")
         panel.beginSheetModal(for: win) { [weak self] resp in
             guard let self = self, resp == .OK, let url = panel.url else { return }
             self.fileURL = url
@@ -613,11 +613,11 @@ final class StoreVersionUploadWindowController: NSWindowController {
     @objc private func upload() {
         guard !busy else { return }
         let version = v.versionF.stringValue.trimmingCharacters(in: .whitespaces)
-        guard !version.isEmpty else { v.msg.stringValue = "请填写版本号"; return }
-        guard let file = fileURL else { v.msg.stringValue = "请选择 .zip 文件"; return }
+        guard !version.isEmpty else { v.msg.stringValue = L("请填写版本号"); return }
+        guard let file = fileURL else { v.msg.stringValue = L("请选择 .zip 文件"); return }
         busy = true
         v.uploadBtn.isEnabled = false
-        v.msg.stringValue = "正在上传…"
+        v.msg.stringValue = L("正在上传…")
         StoreClient.uploadVersion(tid: theme.id, version: version,
                                   notes: v.notesF.stringValue.trimmingCharacters(in: .whitespaces),
                                   fileURL: file) { [weak self] result in

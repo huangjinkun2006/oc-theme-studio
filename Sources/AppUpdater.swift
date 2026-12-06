@@ -97,8 +97,8 @@ final class AppUpdater: NSObject, URLSessionDownloadDelegate {
                 self.offerUpdate(info)
             } else if manual {
                 let a = NSAlert()
-                a.messageText = "检查更新"
-                a.informativeText = error ?? "当前已是最新版本（\(Self.currentVersion)）。"
+                a.messageText = L("检查更新")
+                a.informativeText = error ?? LF("当前已是最新版本（%@）。", Self.currentVersion)
                 a.alertStyle = error == nil ? .informational : .warning
                 a.runModal()
             }
@@ -107,7 +107,7 @@ final class AppUpdater: NSObject, URLSessionDownloadDelegate {
 
     private func checkServer(manual: Bool) {
         guard let url = URL(string: Self.serverBase + "/api/app/update") else {
-            finish(nil, manual: manual, error: "更新地址无效"); return
+            finish(nil, manual: manual, error: L("更新地址无效")); return
         }
         var req = URLRequest(url: url)
         req.timeoutInterval = 15
@@ -178,7 +178,7 @@ final class AppUpdater: NSObject, URLSessionDownloadDelegate {
 
     private func offerUpdate(_ info: UpdateInfo) {
         let a = NSAlert()
-        a.messageText = "发现新版本 \(info.version)（当前 \(Self.currentVersion)）"
+        a.messageText = LF("发现新版本 %@（当前 %@）", info.version, Self.currentVersion)
         var text = "更新通道：\(info.channel.label)\n"
         if !info.notes.isEmpty { text += "\n更新说明：\n\(info.notes)\n" }
         if info.size > 0 {
@@ -186,8 +186,8 @@ final class AppUpdater: NSObject, URLSessionDownloadDelegate {
         }
         a.informativeText = text
         a.alertStyle = .informational
-        a.addButton(withTitle: "下载并安装")
-        a.addButton(withTitle: "稍后")
+        a.addButton(withTitle: L("下载并安装"))
+        a.addButton(withTitle: L("稍后"))
         if a.runModal() == .alertFirstButtonReturn {
             self.download(info)
         }
@@ -212,14 +212,14 @@ final class AppUpdater: NSObject, URLSessionDownloadDelegate {
             let rect = NSRect(x: 0, y: 0, width: 420, height: 110)
             let win = NSWindow(contentRect: rect, styleMask: [.titled, .closable],
                                backing: .buffered, defer: false)
-            win.title = "下载更新"
+            win.title = L("下载更新")
             win.isReleasedWhenClosed = false
             let bar = NSProgressIndicator(frame: NSRect(x: 20, y: 52, width: 380, height: 20))
             bar.isIndeterminate = false
             bar.minValue = 0; bar.maxValue = 1
-            let label = NSTextField(labelWithString: "正在下载更新包…")
+            let label = NSTextField(labelWithString: L("正在下载更新包…"))
             label.frame = NSRect(x: 20, y: 80, width: 380, height: 20)
-            let cancel = NSButton(title: "取消", target: self, action: #selector(self.cancelDownload(_:)))
+            let cancel = NSButton(title: L("取消"), target: self, action: #selector(self.cancelDownload(_:)))
             cancel.frame = NSRect(x: 320, y: 14, width: 80, height: 28)
             win.contentView?.addSubview(bar)
             win.contentView?.addSubview(label)
@@ -248,7 +248,7 @@ final class AppUpdater: NSObject, URLSessionDownloadDelegate {
         closeProgress()
         DispatchQueue.main.async {
             let a = NSAlert()
-            a.messageText = "下载失败"
+            a.messageText = L("下载失败")
             a.informativeText = msg
             a.alertStyle = .warning
             a.runModal()
@@ -292,13 +292,13 @@ final class AppUpdater: NSObject, URLSessionDownloadDelegate {
         }
         // 自有服务器通道校验 sha256
         if let expect = info.sha256, !expect.isEmpty {
-            progressLabelDispatch("正在校验完整性…")
+            progressLabelDispatch(L("正在校验完整性…"))
             DispatchQueue.global(qos: .userInitiated).async {
                 let digest = Self.sha256(of: dest)
                 DispatchQueue.main.async {
                     if digest?.lowercased() != expect.lowercased() {
                         try? FileManager.default.removeItem(at: dest)
-                        self.failDownload("校验失败：下载包与服务器记录不一致（sha256 不匹配），已丢弃。")
+                        self.failDownload(L("校验失败：下载包与服务器记录不一致（sha256 不匹配），已丢弃。"))
                     } else {
                         self.closeProgress()
                         self.confirmInstall(dmg: dest, info: info)
@@ -335,11 +335,12 @@ final class AppUpdater: NSObject, URLSessionDownloadDelegate {
 
     private func confirmInstall(dmg: URL, info: UpdateInfo) {
         let a = NSAlert()
-        a.messageText = "下载完成，是否立即安装 \(info.version)？"
-        a.informativeText = "安装会替换当前应用（\(Bundle.main.bundleURL.lastPathComponent)），并自动重启。旧版本会保留一份备份以便回退。"
+        a.messageText = LF("下载完成，是否立即安装 %@？", info.version)
+        a.informativeText = LF("安装会替换当前应用（%@），并自动重启。旧版本会保留一份备份以便回退。",
+                                 Bundle.main.bundleURL.lastPathComponent)
         a.alertStyle = .informational
-        a.addButton(withTitle: "安装并重启")
-        a.addButton(withTitle: "取消")
+        a.addButton(withTitle: L("安装并重启"))
+        a.addButton(withTitle: L("取消"))
         guard a.runModal() == .alertFirstButtonReturn else {
             try? FileManager.default.removeItem(at: dmg)
             return
@@ -348,7 +349,7 @@ final class AppUpdater: NSObject, URLSessionDownloadDelegate {
             try Self.install(dmg: dmg)
         } catch {
             let e = NSAlert()
-            e.messageText = "安装失败"
+            e.messageText = L("安装失败")
             e.informativeText = error.localizedDescription
             e.alertStyle = .critical
             e.runModal()
@@ -378,7 +379,7 @@ final class AppUpdater: NSObject, URLSessionDownloadDelegate {
         let mounted = after.subtracting(before)
         guard let volName = mounted.first else {
             throw NSError(domain: "Updater", code: 2,
-                          userInfo: [NSLocalizedDescriptionKey: "找不到挂载的卷"])
+                          userInfo: [NSLocalizedDescriptionKey: L("找不到挂载的卷")])
         }
         let vol = URL(fileURLWithPath: "/Volumes").appendingPathComponent(volName)
         defer {
@@ -393,7 +394,7 @@ final class AppUpdater: NSObject, URLSessionDownloadDelegate {
         guard let appURL = try? fm.contentsOfDirectory(at: vol, includingPropertiesForKeys: nil)
             .first(where: { $0.pathExtension == "app" }) else {
             throw NSError(domain: "Updater", code: 3,
-                          userInfo: [NSLocalizedDescriptionKey: "DMG 内没有找到 .app"])
+                          userInfo: [NSLocalizedDescriptionKey: L("DMG 内没有找到 .app")])
         }
 
         let dest = Bundle.main.bundleURL

@@ -127,11 +127,11 @@ final class EFIWriteLock {
                     unlink(path)
                     continue
                 }
-                throw AppError.message("这块 EFI 分区已有另一项写入正在进行。请等它结束，或重启应用后检查写入状态。")
+                throw AppError.message(L("这块 EFI 分区已有另一项写入正在进行。请等它结束，或重启应用后检查写入状态。"))
             }
             throw AppError.message("无法创建 EFI 写入锁：\(String(cString: strerror(errno)))")
         }
-        throw AppError.message("无法清理 EFI 写入锁，已取消写入")
+        throw AppError.message(L("无法清理 EFI 写入锁，已取消写入"))
     }
 
     private static func storedPID(_ path: String) -> Int32? {
@@ -229,7 +229,7 @@ enum EFIWriteCoordinator {
         let r = shellRun("/usr/sbin/diskutil", ["info", "-plist", device], timeout: 30)
         guard r.ok, let data = r.out.data(using: .utf8),
               let info = plistRead(data), let id = identity(from: info) else {
-            throw AppError.message("无法确认 EFI 分区身份，已取消写入")
+            throw AppError.message(L("无法确认 EFI 分区身份，已取消写入"))
         }
         let wanted = URL(fileURLWithPath: mount).standardizedFileURL.path
         guard URL(fileURLWithPath: id.mountPoint).standardizedFileURL.path == wanted else {
@@ -250,7 +250,7 @@ enum EFIWriteCoordinator {
             return EFIWriteVerification(ok: false, detail: "写入后的 config.plist 未通过 plutil 校验")
         }
         guard let data = try? Data(contentsOf: cfg), let plist = plistRead(data) else {
-            return EFIWriteVerification(ok: false, detail: "写入后的 config.plist 无法解析")
+            return EFIWriteVerification(ok: false, detail: L("写入后的 config.plist 无法解析"))
         }
         for (path, wanted) in expectation.plist {
             let got = efiWriteValue(path, in: plist)
@@ -268,7 +268,7 @@ enum EFIWriteCoordinator {
         if let driver = expectation.driver, !efiWriteDriverEnabled(plist, named: driver) {
             return EFIWriteVerification(ok: false, detail: "写入后 \(driver) 未在 UEFI → Drivers 中启用")
         }
-        return EFIWriteVerification(ok: true, detail: "config 校验通过，关键字段与资源均已读回确认")
+        return EFIWriteVerification(ok: true, detail: L("config 校验通过，关键字段与资源均已读回确认"))
     }
 
     /// Wrap one EFI write with lock + persisted phases + read-back verification.
@@ -297,9 +297,9 @@ enum EFIWriteCoordinator {
                                                                               isDirectory: true)
             guard FileManager.default.fileExists(atPath: oc.path) else {
                 state.phase = .notWritten
-                state.detail = "未找到 EFI/OC 目录"
+                state.detail = L("未找到 EFI/OC 目录")
                 saveState(state)
-                return .fail("未找到 EFI/OC 目录，已取消写入")
+                return .fail(L("未找到 EFI/OC 目录，已取消写入"))
             }
 
             state.phase = .writing

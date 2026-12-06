@@ -160,11 +160,11 @@ enum ResourceValidator {
     /// `(BOOT_ENTRY_LABEL_HEIGHT - BOOT_ENTRY_LABEL_TEXT_OFFSET) * scale`.
     static func validateFontBin(_ url: URL) -> Verdict {
         guard let data = try? Data(contentsOf: url) else {
-            return Verdict(ok: false, reason: "无法读取", height: nil)
+            return Verdict(ok: false, reason: L("无法读取"), height: nil)
         }
         // BASE_2MB sanity limit from BitmapFont.c.
         guard data.count >= 4, data.count <= 2 * 1024 * 1024 else {
-            return Verdict(ok: false, reason: "字体文件大小异常", height: nil)
+            return Verdict(ok: false, reason: L("字体文件大小异常"), height: nil)
         }
         let bytes = [UInt8](data)
         guard bytes[0] == 0x42, bytes[1] == 0x4D, bytes[2] == 0x46, bytes[3] == 3 else {
@@ -184,28 +184,28 @@ enum ResourceValidator {
                 | (Int(bytes[offset + 3]) << 16) | (Int(bytes[offset + 4]) << 24)
             offset += 5
             guard data.count - offset >= size else {
-                return Verdict(ok: false, reason: "字体数据块越界", height: nil)
+                return Verdict(ok: false, reason: L("字体数据块越界"), height: nil)
             }
             switch identifier {
             case 1:
                 guard size >= 14 else {
-                    return Verdict(ok: false, reason: "字体 Info 块异常", height: nil)
+                    return Verdict(ok: false, reason: L("字体 Info 块异常"), height: nil)
                 }
                 infoFound = true
             case 2:
                 guard size == 15 else {
-                    return Verdict(ok: false, reason: "字体 Common 块异常", height: nil)
+                    return Verdict(ok: false, reason: L("字体 Common 块异常"), height: nil)
                 }
                 let pages = Int(bytes[offset + 8]) | (Int(bytes[offset + 9]) << 8)
                 guard pages == 1 else {
-                    return Verdict(ok: false, reason: "字体只支持单页", height: nil)
+                    return Verdict(ok: false, reason: L("字体只支持单页"), height: nil)
                 }
                 commonFound = true
             case 3:
                 pagesFound = true
             case 4:
                 guard size % 20 == 0 else {
-                    return Verdict(ok: false, reason: "字体字符块异常", height: nil)
+                    return Verdict(ok: false, reason: L("字体字符块异常"), height: nil)
                 }
                 numChars = size / 20
                 charsOffset = offset
@@ -216,7 +216,7 @@ enum ResourceValidator {
             offset += size
         }
         guard infoFound, commonFound, pagesFound, charsFound else {
-            return Verdict(ok: false, reason: "字体缺少必需数据块", height: nil)
+            return Verdict(ok: false, reason: L("字体缺少必需数据块"), height: nil)
         }
         // Glyph geometry: compute the maximum height the same way
         // BitmapFont.c does and reject insane glyphs.
@@ -232,11 +232,11 @@ enum ResourceValidator {
             let xAdvance = readInt16(data, base + 16)
             if xAdvance < 0 || yOffset + Int(height) < 0 || xOffset + Int(width) < 0
                 || xOffset + Int(xAdvance) < 0 {
-                return Verdict(ok: false, reason: "字体字形数据异常", height: nil)
+                return Verdict(ok: false, reason: L("字体字形数据异常"), height: nil)
             }
             maxHeight = max(maxHeight, Int(yOffset) + Int(height))
             if let prev = previousID {
-                if prev > id { return Verdict(ok: false, reason: "字体字符未按 ID 排序", height: nil) }
+                if prev > id { return Verdict(ok: false, reason: L("字体字符未按 ID 排序"), height: nil) }
                 if prev == id { return Verdict(ok: false, reason: "字体字符 ID 重复", height: nil) }
             }
             previousID = id
@@ -255,7 +255,7 @@ enum ResourceValidator {
 
     static func validatePNG(_ url: URL) -> Verdict {
         guard let handle = try? FileHandle(forReadingFrom: url) else {
-            return Verdict(ok: false, reason: "无法读取", height: nil)
+            return Verdict(ok: false, reason: L("无法读取"), height: nil)
         }
         defer { try? handle.close() }
         guard let head = try? handle.read(upToCount: 8), head.count == 8 else {
@@ -263,7 +263,7 @@ enum ResourceValidator {
         }
         let magic: [UInt8] = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]
         guard Array(head) == magic else {
-            return Verdict(ok: false, reason: "不是有效的 PNG 文件", height: nil)
+            return Verdict(ok: false, reason: L("不是有效的 PNG 文件"), height: nil)
         }
         return good
     }
@@ -282,15 +282,15 @@ enum ResourceValidator {
     static func validateICNS(_ url: URL, scale: Int = 1,
                              role: ResourceRole = .generic) -> Verdict {
         guard let data = try? Data(contentsOf: url), data.count >= 8 else {
-            return Verdict(ok: false, reason: "无法读取", height: nil)
+            return Verdict(ok: false, reason: L("无法读取"), height: nil)
         }
         let bytes = [UInt8](data)
         guard bytes[0] == 0x69, bytes[1] == 0x63, bytes[2] == 0x6E, bytes[3] == 0x73 else {
-            return Verdict(ok: false, reason: "不是有效的 ICNS 图标", height: nil)
+            return Verdict(ok: false, reason: L("不是有效的 ICNS 图标"), height: nil)
         }
         let declared = Int(readUInt32BE(data, 4))
         guard declared == data.count else {
-            return Verdict(ok: false, reason: "ICNS 声明大小与实际不符", height: nil)
+            return Verdict(ok: false, reason: L("ICNS 声明大小与实际不符"), height: nil)
         }
         var offset = 8
         var found: [String: (Int, Int)] = [:]
@@ -298,11 +298,11 @@ enum ResourceValidator {
             let type = String(bytes: bytes[offset..<(offset + 4)], encoding: .isoLatin1) ?? ""
             let length = Int(readUInt32BE(data, offset + 4))
             guard length >= 12, offset + length <= data.count else {
-                return Verdict(ok: false, reason: "ICNS 数据块越界", height: nil)
+                return Verdict(ok: false, reason: L("ICNS 数据块越界"), height: nil)
             }
             if type == "ic07" || type == "ic13" {
                 guard let dims = pngDimensions(data, from: offset + 8, to: offset + length) else {
-                    return Verdict(ok: false, reason: "ICNS 内嵌图片不是有效 PNG", height: nil)
+                    return Verdict(ok: false, reason: L("ICNS 内嵌图片不是有效 PNG"), height: nil)
                 }
                 found[type] = dims
             }
@@ -342,7 +342,7 @@ enum ResourceValidator {
         // Everything else needs both layers to decide whether it is artwork or
         // a boot icon. A missing ic13 would silently pass a 2x picker.
         guard let d1 = found["ic07"], let d2 = found["ic13"] else {
-            return Verdict(ok: false, reason: "ICNS 需同时包含 ic07 与 ic13 图层", height: nil)
+            return Verdict(ok: false, reason: L("ICNS 需同时包含 ic07 与 ic13 图层"), height: nil)
         }
         if isArtwork(d1) || isArtwork(d2) { return good }
 
@@ -370,7 +370,7 @@ enum ResourceValidator {
     /// holding width and height (little endian) followed by BGRA pixels.
     static func validateLabel(_ url: URL) -> Verdict {
         guard let handle = try? FileHandle(forReadingFrom: url) else {
-            return Verdict(ok: false, reason: "无法读取", height: nil)
+            return Verdict(ok: false, reason: L("无法读取"), height: nil)
         }
         defer { try? handle.close() }
         guard let head = try? handle.read(upToCount: 8), head.count == 8 else {
@@ -380,12 +380,12 @@ enum ResourceValidator {
         let width = Int(bytes[0]) | (Int(bytes[1]) << 8)
         let height = Int(bytes[2]) | (Int(bytes[3]) << 8)
         guard width > 0, height > 0, width <= 4096, height <= 4096 else {
-            return Verdict(ok: false, reason: "标签尺寸异常", height: nil)
+            return Verdict(ok: false, reason: L("标签尺寸异常"), height: nil)
         }
         let expected = 8 + width * height * 4
         let size = (try? url.resourceValues(forKeys: [.fileSizeKey]))?.fileSize ?? 0
         guard Int(size) >= expected else {
-            return Verdict(ok: false, reason: "标签数据不完整", height: nil)
+            return Verdict(ok: false, reason: L("标签数据不完整"), height: nil)
         }
         return good
     }

@@ -205,7 +205,7 @@ func makeTheme(name: String, preset: ThemePreset? = nil, efiMount: String? = nil
     Paths.ensure()
     let fm = FileManager.default
     let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
-    let finalName = String((trimmed.isEmpty ? "我的主题" : trimmed).prefix(60))
+    let finalName = String((trimmed.isEmpty ? L("我的主题") : trimmed).prefix(60))
 
     var dest = Paths.themes.appendingPathComponent(slugId(finalName), isDirectory: true)
     var n = 2
@@ -247,7 +247,7 @@ func makeTheme(name: String, preset: ThemePreset? = nil, efiMount: String? = nil
         }
     }
 
-    let source = preset.map { "主题编辑器 · 预设「\($0.name)」" } ?? "主题编辑器 · 新建"
+    let source = preset.map { "主题编辑器 · 预设「\($0.name)」" } ?? L("主题编辑器 · 新建")
     var mf = buildManifest(dest, name: finalName, source: source)
     mf["created"] = stamp("yyyy-MM-dd HH:mm")
     mf["pickerVariant"] = "Custom/OCThemeStudio"
@@ -265,7 +265,7 @@ func makeTheme(name: String, preset: ThemePreset? = nil, efiMount: String? = nil
     try jsonWrite(mf, to: manifest)
 
     ThemeLibrary.shared.reload()
-    guard let t = Theme(dir: dest) else { throw AppError.message("无法新建主题") }
+    guard let t = Theme(dir: dest) else { throw AppError.message(L("无法新建主题")) }
     if !t.icons.isEmpty {
         let l = ThemeLayout.defaults(for: t)
         try? ThemeLayout.save(l, to: dest)
@@ -279,10 +279,10 @@ func makeTheme(name: String, preset: ThemePreset? = nil, efiMount: String? = nil
 @discardableResult
 func renameTheme(_ theme: Theme, to newName: String) throws -> String {
     let clean = String(newName.trimmingCharacters(in: .whitespacesAndNewlines).prefix(60))
-    guard !clean.isEmpty else { throw AppError.message("主题名不能为空") }
+    guard !clean.isEmpty else { throw AppError.message(L("主题名不能为空")) }
     let manifest = theme.dir.appendingPathComponent("manifest.json")
     guard var mf = jsonRead(manifest) else {
-        throw AppError.message("主题缺少 manifest.json")
+        throw AppError.message(L("主题缺少 manifest.json"))
     }
     mf["name"] = clean
     try jsonWrite(mf, to: manifest)
@@ -305,7 +305,7 @@ struct RepairReport {
     }
 
     var summary: String {
-        if notes.isEmpty { return "主题目录结构正常，无需修复。" }
+        if notes.isEmpty { return L("主题目录结构正常，无需修复。") }
         return notes.map { "• " + $0 }.joined(separator: "\n")
     }
 }
@@ -321,7 +321,7 @@ func repairTheme(_ theme: Theme) throws -> RepairReport {
     let manifest = dir.appendingPathComponent("manifest.json")
 
     r.flattened = flattenResources(dir)
-    if r.flattened { r.notes.append("整理嵌套的 Resources 目录") }
+    if r.flattened { r.notes.append(L("整理嵌套的 Resources 目录")) }
 
     if jsonRead(manifest) != nil {
         try rebuildThemeManifest(dir)
@@ -332,8 +332,8 @@ func repairTheme(_ theme: Theme) throws -> RepairReport {
         throw AppError.message("无法读取 manifest.json")
     }
     if (mf["name"] as? String ?? "").isEmpty {
-        mf["name"] = "未命名主题"
-        r.notes.append("补全主题名")
+        mf["name"] = L("未命名主题")
+        r.notes.append(L("补全主题名"))
     }
     if (mf["pickerVariant"] as? String ?? "").isEmpty {
         mf["pickerVariant"] = "Custom/OCThemeStudio"
@@ -358,7 +358,7 @@ func repairTheme(_ theme: Theme) throws -> RepairReport {
             if let t = Theme(dir: dir) {
                 lay = ThemeLayout.defaults(for: t, aspect: lay.aspect)
                 r.regeneratedLayout = true
-                r.notes.append("重建默认排版（修正图标比例 / 位置）")
+                r.notes.append(L("重建默认排版（修正图标比例 / 位置）"))
             }
         }
         mf["layout"] = lay.dict
@@ -369,7 +369,7 @@ func repairTheme(_ theme: Theme) throws -> RepairReport {
         if let t = Theme(dir: dir), !t.icons.isEmpty {
             mf["layout"] = ThemeLayout.defaults(for: t).dict
             r.regeneratedLayout = true
-            r.notes.append("生成默认排版")
+            r.notes.append(L("生成默认排版"))
         }
     }
 
@@ -679,7 +679,7 @@ func addBootEntries(_ entries: [DetectedEntry], to theme: Theme) throws -> BootA
     let dir = theme.dir
     let manifest = dir.appendingPathComponent("manifest.json")
     guard var mf = jsonRead(manifest) else {
-        throw AppError.message("主题缺少 manifest.json")
+        throw AppError.message(L("主题缺少 manifest.json"))
     }
     var overrides = mf["labelOverrides"] as? [String: String] ?? [:]
     var added = 0
@@ -840,7 +840,7 @@ struct HiddenBootLoader {
 func scanHiddenBootLoaders() -> (ok: Bool, message: String, loaders: [HiddenBootLoader]) {
     let unmounted = EFIScanResult.scan().partitions.filter { !$0.mounted }.map { $0.device }
     guard !unmounted.isEmpty else {
-        return (true, "所有 EFI 分区均已挂载，没有未识别的 loader", [])
+        return (true, L("所有 EFI 分区均已挂载，没有未识别的 loader"), [])
     }
     let root = "/tmp/octheme_scanhl_" + UUID().uuidString.prefix(8)
     var lines: [String] = ["SCANROOT=" + shq(root),
@@ -879,7 +879,7 @@ func scanHiddenBootLoaders() -> (ok: Bool, message: String, loaders: [HiddenBoot
 func planBootNameWrites(themeDir: URL) -> BootNamePlan {
     var plan = BootNamePlan()
     guard let mf = jsonRead(themeDir.appendingPathComponent("manifest.json")) else {
-        plan.skips.append("主题缺少 manifest.json")
+        plan.skips.append(L("主题缺少 manifest.json"))
         return plan
     }
     var iconLabel: [String: String] = [:]
@@ -901,7 +901,7 @@ func planBootNameWrites(themeDir: URL) -> BootNamePlan {
             if name.isEmpty { name = displayLabel(stem) }
         }
         guard !name.isEmpty else {
-            plan.skips.append("有一行没有可用名字，跳过")
+            plan.skips.append(L("有一行没有可用名字，跳过"))
             continue
         }
         // 对上真实启动项：先按名字（未改名的行），再按 stem（改过名的行，按顺序消费）

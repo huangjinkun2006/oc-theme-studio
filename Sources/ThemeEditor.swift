@@ -44,7 +44,7 @@ func askForThemeName(_ title: String, _ message: String, _ initial: String,
     f.bezelStyle = .roundedBezel
     a.accessoryView = f
     a.addButton(withTitle: okTitle)
-    a.addButton(withTitle: "取消")
+    a.addButton(withTitle: L("取消"))
     if a.runModal() == .alertFirstButtonReturn {
         let s = f.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
         if !s.isEmpty { done(s) }
@@ -65,6 +65,7 @@ struct EditorAsset {
 private let editorImageExt: Set<String> = [
     ".png", ".icns", ".jpg", ".jpeg", ".webp", ".bmp", ".tif", ".tiff",
 ]
+// 这是排序用的内部键（与 EditorAsset.category 的中文值比对），不能走翻译
 private let categoryOrder = ["背景", "选中框", "光标", "界面元素", "启动项图标",
                              "字体", "标签", "声音", "其他"]
 
@@ -75,15 +76,15 @@ func editorAssets(_ dir: URL, manifest: [String: Any]) -> [EditorAsset] {
         if let s = value as? String, !s.isEmpty { category[s] = cat }
         if let list = value as? [String] { for s in list { category[s] = cat } }
     }
-    put(manifest["background"], "背景")
-    put(manifest["selected"], "选中框")
-    put(manifest["cursor"], "光标")
-    put(manifest["uiAssets"], "界面元素")
-    for icon in (manifest["icons"] as? [[String: Any]] ?? []) { put(icon["path"], "启动项图标") }
-    put(manifest["fonts"], "字体")
-    put(manifest["labels"], "标签")
-    put(manifest["sounds"], "声音")
-    put(manifest["other"], "其他")
+    put(manifest["background"], L("背景"))
+    put(manifest["selected"], L("选中框"))
+    put(manifest["cursor"], L("光标"))
+    put(manifest["uiAssets"], L("界面元素"))
+    for icon in (manifest["icons"] as? [[String: Any]] ?? []) { put(icon["path"], L("启动项图标")) }
+    put(manifest["fonts"], L("字体"))
+    put(manifest["labels"], L("标签"))
+    put(manifest["sounds"], L("声音"))
+    put(manifest["other"], L("其他"))
 
     guard let e = fm.enumerator(at: dir,
                                 includingPropertiesForKeys: [.isDirectoryKey],
@@ -106,7 +107,7 @@ func editorAssets(_ dir: URL, manifest: [String: Any]) -> [EditorAsset] {
             if w > 0 { dims = "\(w)×\(h)" }
         }
         out.append(EditorAsset(relative: r, url: u,
-                               category: category[r] ?? (isImage ? "启动项图标" : "其他"),
+                               category: category[r] ?? (isImage ? L("启动项图标") : L("其他")),
                                sizeText: humanSize(fileSize(u)), dims: dims,
                                isImage: isImage))
     }
@@ -190,7 +191,7 @@ final class AssetPaneView: NSView {
     /// Dedicated entry points to the bundled / user-imported asset library.
     let libraryAddBtn = UI.button("🎨 从素材库添加…", height: 26)
     let libraryReplaceBtn = UI.button("🎨 从素材库替换…", height: 26)
-    let hint = UI.label("素材库含内置壁纸与图标，也支持导入自己的图片；文件可直接拖入",
+    let hint = UI.label("素材库含内置壁纸、图标与开机音效，也支持导入自己的素材；文件可直接拖入",
                         size: 10, color: .secondaryLabelColor)
     private let overlay = DropHintView()
 
@@ -473,7 +474,7 @@ final class ThemeEditorWindowController: NSWindowController,
         guard let a = selectedAsset else {
             r.previewImage.isHidden = true
             r.previewEmpty.isHidden = false
-            r.info.stringValue = "在左侧选择一个资源即可查看预览与替换。"
+            r.info.stringValue = L("在左侧选择一个资源即可查看预览与替换。")
             r.labelField.isEnabled = false
             r.labelBtn.isEnabled = false
             r.labelField.stringValue = ""
@@ -519,7 +520,7 @@ final class ThemeEditorWindowController: NSWindowController,
         a.messageText = title
         a.informativeText = error.localizedDescription
         a.alertStyle = .critical
-        a.addButton(withTitle: "好")
+        a.addButton(withTitle: L("好"))
         if let w = window { a.beginSheetModal(for: w, completionHandler: nil) }
         else { a.runModal() }
     }
@@ -655,7 +656,7 @@ final class ThemeEditorWindowController: NSWindowController,
                 self.markChanged()
                 self.status("已替换资源：\((newRel as NSString).lastPathComponent)")
             } catch {
-                self.fail("替换资源失败", error)
+                self.fail(L("替换资源失败"), error)
             }
         }
     }
@@ -663,11 +664,11 @@ final class ThemeEditorWindowController: NSWindowController,
     @objc private func removeResource() {
         guard let a = selectedAsset else { return }
         let al = NSAlert()
-        al.messageText = "删除资源"
+        al.messageText = L("删除资源")
         al.informativeText = "确定从主题中删除「\((a.relative as NSString).lastPathComponent)」？\n该资源将不会再随主题写入 EFI。"
         al.alertStyle = .critical
-        al.addButton(withTitle: "删除")
-        al.addButton(withTitle: "取消")
+        al.addButton(withTitle: L("删除"))
+        al.addButton(withTitle: L("取消"))
         al.beginSheetModal(for: window!) { [weak self] resp in
             guard resp == .alertFirstButtonReturn, let self = self else { return }
             do {
@@ -848,7 +849,7 @@ final class ThemeEditorWindowController: NSWindowController,
 
     @objc private func exportZIP() {
         let p = NSSavePanel()
-        p.title = "导出主题包"
+        p.title = L("导出主题包")
         p.nameFieldStringValue = themeName
             .replacingOccurrences(of: "/", with: "-") + ".zip"
         Design.FileType.allow(["zip"], on: p)
@@ -860,7 +861,7 @@ final class ThemeEditorWindowController: NSWindowController,
                 try exportTheme(t, to: u)
                 self.status("已导出 \(u.lastPathComponent)")
             } catch {
-                self.fail("导出失败", error)
+                self.fail(L("导出失败"), error)
             }
         }
     }

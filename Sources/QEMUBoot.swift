@@ -85,7 +85,7 @@ struct HostCaps {
         let translated = sysctlbyname("sysctl.proc_translated", &tr, &trLen, nil, 0) == 0 && tr == 1
 
         let summary = "\(cpu) 核 · \(vmMB / 1024) GB · \(w)×\(h)"
-            + (translated ? " · Rosetta 转译（偏慢属正常）" : "")
+            + (translated ? L(" · Rosetta 转译（偏慢属正常）") : "")
         return HostCaps(logicalCPU: cpu, memoryMB: vmMB, width: w, height: h,
                         translated: translated, summary: summary)
     }
@@ -445,7 +445,7 @@ final class QEMUBootWindowController: NSWindowController, NSWindowDelegate, Embe
         let win = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 620, height: 410),
                            styleMask: [.titled, .closable, .miniaturizable],
                            backing: .buffered, defer: false)
-        win.title = "真实 QEMU 引导"
+        win.title = L("真实 QEMU 引导")
         win.center()
         let view = QEMUBootView(frame: NSRect(origin: .zero,
                                               size: NSSize(width: 620, height: 410)))
@@ -470,14 +470,14 @@ final class QEMUBootWindowController: NSWindowController, NSWindowDelegate, Embe
     func updateTheme(_ theme: Theme?) {
         let changed = self.theme?.id != theme?.id || self.theme?.name != theme?.name
         self.theme = theme
-        let name = theme?.name ?? "未选择主题"
+        let name = theme?.name ?? L("未选择主题")
         bootView.themeLine.stringValue = "主题：\(name)"
         guard changed else { return }
         if session != nil || busy {
             setStatus("QEMU 会话未切换",
                       detail: "面板已记录「\(name)」。请先停止当前 QEMU，再重新启动以使用新主题。")
         } else {
-            setStatus("主题已切换",
+            setStatus(L("主题已切换"),
                       detail: "下次启动 QEMU 会使用「\(name)」的已保存资源准备临时 EFI。")
         }
     }
@@ -503,10 +503,10 @@ final class QEMUBootWindowController: NSWindowController, NSWindowDelegate, Embe
     @objc private func start() {
         guard !busy, session == nil else { return }
         guard let theme = theme else {
-            setStatus("启动失败", detail: "请先在主题库中选择一套主题。")
+            setStatus(L("启动失败"), detail: L("请先在主题库中选择一套主题。"))
             return
         }
-        setStatus("正在准备临时 EFI…",
+        setStatus(L("正在准备临时 EFI…"),
                   detail: "复制基底、叠加 \(theme.name) 的资源并改写 VM 专用 config.plist。",
                   busy: true)
         DispatchQueue.global(qos: .utility).async { [weak self] in
@@ -520,10 +520,10 @@ final class QEMUBootWindowController: NSWindowController, NSWindowDelegate, Embe
                         guard let self = self else { return }
                         self.session = nil
                         self.setStatus("QEMU 已退出（代码 \(code)）",
-                                       detail: "可查看 OpenCore 日志，或重新启动一次。",
+                                       detail: L("可查看 OpenCore 日志，或重新启动一次。"),
                                        busy: false)
                     }
-                    self.setStatus("QEMU 已启动",
+                    self.setStatus(L("QEMU 已启动"),
                                    detail: "自动识别配置：\(prepared.caps.summary)\n"
                                      + "启动项：macOS / Windows / 工具项\n"
                                      + "变体：\(prepared.variant)\n"
@@ -534,7 +534,7 @@ final class QEMUBootWindowController: NSWindowController, NSWindowDelegate, Embe
                 }
             } catch {
                 DispatchQueue.main.async {
-                    self?.setStatus("启动失败", detail: error.localizedDescription, busy: false)
+                    self?.setStatus(L("启动失败"), detail: error.localizedDescription, busy: false)
                 }
             }
         }
@@ -543,12 +543,12 @@ final class QEMUBootWindowController: NSWindowController, NSWindowDelegate, Embe
     @objc private func stop() {
         session?.stop()
         session = nil
-        setStatus("已停止 QEMU", detail: "临时 EFI 与日志仍保留，方便复查。", busy: false)
+        setStatus(L("已停止 QEMU"), detail: L("临时 EFI 与日志仍保留，方便复查。"), busy: false)
     }
 
     @objc private func openLog() {
         guard let s = session else {
-            setStatus("没有运行中的 QEMU", detail: "请先启动，或到上次临时 EFI 目录手动查看日志。")
+            setStatus(L("没有运行中的 QEMU"), detail: L("请先启动，或到上次临时 EFI 目录手动查看日志。"))
             return
         }
         NSWorkspace.shared.open(s.prepared.serialLog)
@@ -556,7 +556,7 @@ final class QEMUBootWindowController: NSWindowController, NSWindowDelegate, Embe
 
     @objc private func openDir() {
         guard let s = session else {
-            setStatus("没有运行中的 QEMU", detail: "临时 EFI 目录仅在会话存在时可直接打开。")
+            setStatus(L("没有运行中的 QEMU"), detail: L("临时 EFI 目录仅在会话存在时可直接打开。"))
             return
         }
         NSWorkspace.shared.open(s.prepared.workDir)

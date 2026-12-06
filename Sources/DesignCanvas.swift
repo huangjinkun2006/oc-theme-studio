@@ -119,7 +119,7 @@ final class DesignCanvasView: NSView, NSTextFieldDelegate {
             }
         }
 
-        let hint = "拖动漫游 · 拖白点缩放 · 双击改文字 / 换图 · 右键更多"
+        let hint = L("拖动漫游 · 拖白点缩放 · 双击改文字 / 换图 · 右键更多")
         let attrs: [NSAttributedString.Key: Any] = [
             .font: NSFont.systemFont(ofSize: 10.5, weight: .medium),
             .foregroundColor: NSColor.white.withAlphaComponent(0.9),
@@ -387,12 +387,12 @@ final class DesignCanvasView: NSView, NSTextFieldDelegate {
         let hasAsset = e?.kind == .icon || e?.kind == .image || e?.kind == .selection
         if let e = e {
             add("替换图片资源…", #selector(menuReplaceAsset), hasAsset)
-            add("编辑文字…", #selector(menuEditText), isText)
-            add("字体与颜色…", #selector(menuFontStyle), isText)
-            add("替换主题字体文件…", #selector(menuFontFile))
+            add(L("编辑文字…"), #selector(menuEditText), isText)
+            add(L("字体与颜色…"), #selector(menuFontStyle), isText)
+            add(L("替换主题字体文件…"), #selector(menuFontFile))
             m.addItem(.separator())
-            add("加粗" + (e.bold ? " ✓" : ""), #selector(menuBold), isText)
-            let align = NSMenuItem(title: "对齐", action: nil, keyEquivalent: "")
+            add(L("加粗") + (e.bold ? " ✓" : ""), #selector(menuBold), isText)
+            let align = NSMenuItem(title: L("对齐"), action: nil, keyEquivalent: "")
             let sub = NSMenu()
             for (title, value) in [("左对齐", "left"), ("居中", "center"), ("右对齐", "right")] {
                 let it = NSMenuItem(title: (e.align == value ? "✓ " : "") + title,
@@ -404,17 +404,17 @@ final class DesignCanvasView: NSView, NSTextFieldDelegate {
             align.submenu = sub
             m.addItem(align)
             m.addItem(.separator())
-            add("置于顶层", #selector(menuFront))
-            add("置于底层", #selector(menuBack))
-            add(e.hidden ? "显示此元素" : "隐藏此元素（导出时不绘制）", #selector(menuHide))
-            add("重置此元素位置与大小", #selector(menuResetOne))
-            add("删除此元素", #selector(menuDelete))
+            add(L("置于顶层"), #selector(menuFront))
+            add(L("置于底层"), #selector(menuBack))
+            add(e.hidden ? L("显示此元素") : L("隐藏此元素（导出时不绘制）"), #selector(menuHide))
+            add(L("重置此元素位置与大小"), #selector(menuResetOne))
+            add(L("删除此元素"), #selector(menuDelete))
             m.addItem(.separator())
         }
-        add("＋ 新增文字", #selector(menuAddText))
-        add("＋ 新增图片元素", #selector(menuAddImage))
-        add(layout.snap ? "吸附：开（网格 / 居中 / 对齐）" : "吸附：关", #selector(menuSnap))
-        add("恢复默认排版…", #selector(menuResetAll))
+        add(L("＋ 新增文字"), #selector(menuAddText))
+        add(L("＋ 新增图片元素"), #selector(menuAddImage))
+        add(layout.snap ? L("吸附：开（网格 / 居中 / 对齐）") : L("吸附：关"), #selector(menuSnap))
+        add(L("恢复默认排版…"), #selector(menuResetAll))
         NSMenu.popUpContextMenu(m, with: event, for: self)
     }
 
@@ -538,7 +538,7 @@ final class DesignInspectorView: NSView {
     let colorLabel = UI.label("颜色", size: Design.Font.caption, color: .secondaryLabelColor)
     let colorWell = NSColorWell(frame: .zero)
     let alignLabel = UI.label("对齐", size: Design.Font.caption, color: .secondaryLabelColor)
-    let alignCtrl = NSSegmentedControl(labels: ["左", "中", "右"],
+    let alignCtrl = NSSegmentedControl(labels: [L("左"), L("中"), L("右")],
                                        trackingMode: .selectOne,
                                        target: nil, action: nil)
     let opacityLabel = UI.label("不透明度", size: Design.Font.caption, color: .secondaryLabelColor)
@@ -571,7 +571,7 @@ final class DesignInspectorView: NSView {
         layer?.borderColor = Design.Color.separator.cgColor
         layer?.borderWidth = 1
 
-        fontPop.addItems(withTitles: ["系统字体"] + DesignStyle.availableFamilies)
+        fontPop.addItems(withTitles: [L("系统字体")] + DesignStyle.availableFamilies)
         fontPop.font = Design.Font.regular(Design.Font.caption)
         gridPop.addItems(withTitles: ["4", "8", "16", "32"])
         gridPop.selectItem(withTitle: "8")

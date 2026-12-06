@@ -91,7 +91,7 @@ final class BootScanWindowController: NSWindowController,
         let r = root
         r.title.stringValue = "把系统里已有的启动项加入「\(theme?.name ?? "主题")」"
         r.subtitle.stringValue =
-            "扫描系统卷与已挂载分区的启动加载器。若efi分区未挂载，点「找未挂载 EFI…」可临时挂载扫描。"
+            L("扫描系统卷与已挂载分区的启动加载器。若efi分区未挂载，点「找未挂载 EFI…」可临时挂载扫描。")
         let table = r.table
         table.dataSource = self
         table.delegate = self
@@ -124,7 +124,7 @@ final class BootScanWindowController: NSWindowController,
     @objc func rescan() {
         guard !scanning else { return }
         scanning = true
-        root.status.stringValue = "正在扫描…"
+        root.status.stringValue = L("正在扫描…")
         root.rescanBtn.isEnabled = false
         root.addBtn.isEnabled = false
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
@@ -147,13 +147,14 @@ final class BootScanWindowController: NSWindowController,
     @objc private func findHiddenEFI() {
         guard !scanning, let w = window else { return }
         let a = NSAlert()
-        a.messageText = "扫描未挂载的 EFI 分区？"
+        a.messageText = L("扫描未挂载的 EFI 分区？")
         a.informativeText =
-            "会临时挂载尚未挂载的 EFI 分区（每张卡一次管理员授权），"
-            + "只读查找其中的启动加载器，扫描完立即卸载，不改动任何启动文件。\n\n"
-            + "找到的启动项会追加到下面的列表，勾选后即可加入主题。"
-        a.addButton(withTitle: "开始扫描")
-        a.addButton(withTitle: "取消")
+            L("会临时挂载尚未挂载的 EFI 分区（每张卡一次管理员授权），")
+            + L("只读查找其中的启动加载器，扫描完立即卸载，不改动任何启动文件。")
+            + "\n\n"
+            + L("找到的启动项会追加到下面的列表，勾选后即可加入主题。")
+        a.addButton(withTitle: L("开始扫描"))
+        a.addButton(withTitle: L("取消"))
         a.beginSheetModal(for: w) { [weak self] resp in
             guard resp == .alertFirstButtonReturn else { return }
             self?.runHiddenScan()
@@ -162,7 +163,7 @@ final class BootScanWindowController: NSWindowController,
 
     private func runHiddenScan() {
         scanning = true
-        root.status.stringValue = "扫描未挂载 EFI…"
+        root.status.stringValue = L("扫描未挂载 EFI…")
         root.findBtn.isEnabled = false
         root.rescanBtn.isEnabled = false
         root.addBtn.isEnabled = false
@@ -181,7 +182,7 @@ final class BootScanWindowController: NSWindowController,
                 } else {
                     let last = (l.relPath as NSString).deletingLastPathComponent
                         .components(separatedBy: "/").last ?? "EFI"
-                    name = last.isEmpty ? "EFI 工具" : last
+                    name = last.isEmpty ? L("EFI 工具") : last
                     kind = "EFI"; stem = "Tool"
                 }
                 let detail = "未挂载 \(l.device) · \(l.relPath)"
@@ -204,13 +205,13 @@ final class BootScanWindowController: NSWindowController,
                 self.updateStatus()
                 let a = NSAlert()
                 if !r.ok {
-                    a.messageText = "扫描失败"
+                    a.messageText = L("扫描失败")
                     a.informativeText = r.message
                     a.alertStyle = .critical
                 } else if new.isEmpty {
-                    a.messageText = "没有发现新的启动项"
+                    a.messageText = L("没有发现新的启动项")
                     a.informativeText = r.message.isEmpty
-                        ? "未挂载的 EFI 分区里没有 .efi 加载器，或都已识别。"
+                        ? L("未挂载的 EFI 分区里没有 .efi 加载器，或都已识别。")
                         : r.message
                 } else {
                     a.messageText = "发现 \(new.count) 个未识别启动项"
@@ -218,7 +219,7 @@ final class BootScanWindowController: NSWindowController,
                         "已追加到列表并默认勾选，点「加入当前主题」即可导入。\n"
                         + new.map { "• \($0.name) — \($0.detail)" }.joined(separator: "\n")
                 }
-                a.addButton(withTitle: "好")
+                a.addButton(withTitle: L("好"))
                 a.beginSheetModal(for: self.window!, completionHandler: nil)
             }
         }
@@ -227,11 +228,11 @@ final class BootScanWindowController: NSWindowController,
     private func updateStatus() {
         let n = entries.count, m = picked.count
         if n == 0 {
-            root.status.stringValue = "未发现启动项"
+            root.status.stringValue = L("未发现启动项")
             root.addBtn.isEnabled = false
             root.subtitle.stringValue =
-                "没有扫描到可识别的启动项。若 Windows / Linux 分区未挂载，"
-                + "请先在主窗口右侧挂载 EFI，再点「重新扫描」。"
+                L("没有扫描到可识别的启动项。若 Windows / Linux 分区未挂载，")
+                + L("请先在主窗口右侧挂载 EFI，再点「重新扫描」。")
         } else {
             root.status.stringValue = "发现 \(n) 个 · 已选 \(m) 个"
             root.addBtn.isEnabled = m > 0
@@ -256,7 +257,7 @@ final class BootScanWindowController: NSWindowController,
         let chosen = picked.sorted().compactMap { $0 < entries.count ? entries[$0] : nil }
         guard !chosen.isEmpty, let target = theme else { return }
         root.addBtn.isEnabled = false
-        root.status.stringValue = "正在加入…"
+        root.status.stringValue = L("正在加入…")
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             guard let self = self else { return }
             let result: Result<BootAddResult, Error>
@@ -271,17 +272,17 @@ final class BootScanWindowController: NSWindowController,
                     let a = NSAlert()
                     a.messageText = "已加入 \(r.added) 个启动项"
                     a.informativeText = r.layoutUpdated
-                        ? "图标与标签已写入主题，默认排版已刷新，回到主窗口即可看到。"
-                        : "图标与标签已写入主题。当前是自定义排版，点「恢复默认排版」可让新图标出现在画布上。"
-                    a.addButton(withTitle: "好")
+                        ? L("图标与标签已写入主题，默认排版已刷新，回到主窗口即可看到。")
+                        : L("图标与标签已写入主题。当前是自定义排版，点「恢复默认排版」可让新图标出现在画布上。")
+                    a.addButton(withTitle: L("好"))
                     if let w = self.window { a.beginSheetModal(for: w, completionHandler: nil) }
                     else { a.runModal() }
                 case .failure(let e):
-                    self.root.status.stringValue = "加入失败"
+                    self.root.status.stringValue = L("加入失败")
                     let a = NSAlert()
-                    a.messageText = "加入失败"
+                    a.messageText = L("加入失败")
                     a.informativeText = e.localizedDescription
-                    a.addButton(withTitle: "好")
+                    a.addButton(withTitle: L("好"))
                     if let w = self.window { a.beginSheetModal(for: w, completionHandler: nil) }
                     else { a.runModal() }
                 }

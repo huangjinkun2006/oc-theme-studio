@@ -179,7 +179,7 @@ final class DesignWindowController: NSWindowController, NSWindowDelegate {
     }
 
     private static let defaultHint =
-        "拖动元素移动 · 拖白点缩放 · 双击改文字 / 换图 · 右键更多 · 方向键微调（Shift 加速）· 设计自动保存"
+        L("拖动元素移动 · 拖白点缩放 · 双击改文字 / 换图 · 右键更多 · 方向键微调（Shift 加速）· 设计自动保存")
 
     // MARK: Change / persistence
 
@@ -202,9 +202,9 @@ final class DesignWindowController: NSWindowController, NSWindowDelegate {
             try ThemeLayout.save(root.canvas.layout, to: themeDir)
             layout = root.canvas.layout
             dirty = false
-            root.status.stringValue = "设计已保存到主题 manifest · 主窗口预览已同步"
+            root.status.stringValue = L("设计已保存到主题 manifest · 主窗口预览已同步")
         } catch {
-            alert("保存失败", error.localizedDescription)
+            alert(L("保存失败"), error.localizedDescription)
         }
     }
 
@@ -250,10 +250,10 @@ final class DesignWindowController: NSWindowController, NSWindowDelegate {
     @objc private func resetLayout() {
         guard let t = theme else { return }
         let a = NSAlert()
-        a.messageText = "恢复默认排版"
-        a.informativeText = "将按当前主题的图标数量重新生成一行默认布局。已添加的文字 / 图片元素会被移除，字体设置与吸附选项保留。"
-        a.addButton(withTitle: "恢复默认")
-        a.addButton(withTitle: "取消")
+        a.messageText = L("恢复默认排版")
+        a.informativeText = L("将按当前主题的图标数量重新生成一行默认布局。已添加的文字 / 图片元素会被移除，字体设置与吸附选项保留。")
+        a.addButton(withTitle: L("恢复默认"))
+        a.addButton(withTitle: L("取消"))
         guard a.runModal() == .alertFirstButtonReturn else { return }
         var l = ThemeLayout.defaults(for: t, aspect: root.canvas.layout.aspect)
         l.snap = root.canvas.layout.snap
@@ -263,25 +263,25 @@ final class DesignWindowController: NSWindowController, NSWindowDelegate {
         root.canvas.selectedId = nil
         root.inspector.configure(nil)
         changed()
-        root.status.stringValue = "已恢复默认排版"
+        root.status.stringValue = L("已恢复默认排版")
     }
 
     // MARK: Elements
 
     @objc private func addText() {
         var e = DesignElement(id: "txt-" + String(UUID().uuidString.prefix(8)), kind: .text)
-        e.text = "双击编辑文字"
+        e.text = L("双击编辑文字")
         e.x = 0.36; e.y = 0.44; e.w = 0.28; e.h = 0.07
         e.fontSize = 30; e.colorHex = "#FFFFFF"; e.align = "center"
         root.canvas.layout.elements.append(e)
         root.canvas.selectedId = e.id
         root.inspector.configure(e)
         changed()
-        root.status.stringValue = "已新增文字元素 · 双击画布可就地编辑"
+        root.status.stringValue = L("已新增文字元素 · 双击画布可就地编辑")
     }
 
     @objc private func addImage() {
-        guard let src = pickFile(title: "选择图片元素",
+        guard let src = pickFile(title: L("选择图片元素"),
                                  types: ["icns", "png", "jpg", "jpeg", "tif", "tiff",
                                          "gif", "bmp", "webp"]) else { return }
         do {
@@ -298,7 +298,7 @@ final class DesignWindowController: NSWindowController, NSWindowDelegate {
             changed()
             root.status.stringValue = "已加入图片元素 \((rel as NSString).lastPathComponent)"
         } catch {
-            alert("添加图片失败", error.localizedDescription)
+            alert(L("添加图片失败"), error.localizedDescription)
         }
     }
 
@@ -352,15 +352,15 @@ final class DesignWindowController: NSWindowController, NSWindowDelegate {
             changed()
             root.status.stringValue = "已从素材库加入 \((rel as NSString).lastPathComponent)"
         } catch {
-            alert("从素材库添加失败", error.localizedDescription)
+            alert(L("从素材库添加失败"), error.localizedDescription)
         }
     }
 
     /// Right-click / inspector "替换图片资源…". Writes a REAL theme file and
     /// points every element that used the old asset at the new one.
     private func replaceAsset(_ e: DesignElement) {
-        guard let src = pickFile(title: "替换图片资源",
-                                 message: "新图片会写入主题目录并更新安装清单，应用主题时真实写入 EFI。",
+        guard let src = pickFile(title: L("替换图片资源"),
+                                 message: L("新图片会写入主题目录并更新安装清单，应用主题时真实写入 EFI。"),
                                  types: ["icns", "png", "jpg", "jpeg", "tif", "tiff",
                                          "gif", "bmp", "webp"]) else { return }
         do {
@@ -381,15 +381,15 @@ final class DesignWindowController: NSWindowController, NSWindowDelegate {
             changed()
             root.status.stringValue = "已替换 \((newRel as NSString).lastPathComponent)"
         } catch {
-            alert("替换失败", error.localizedDescription)
+            alert(L("替换失败"), error.localizedDescription)
         }
     }
 
     /// A real .ttf / .otf / .ttc inside the theme, loaded via CoreText without
     /// installing it into the system.
     private func chooseFontFile() {
-        guard let src = pickFile(title: "替换主题字体文件",
-                                 message: "选择 .ttf / .otf / .ttc。字体文件会作为真实资源写入主题，设计层文字立即用它渲染。",
+        guard let src = pickFile(title: L("替换主题字体文件"),
+                                 message: L("选择 .ttf / .otf / .ttc。字体文件会作为真实资源写入主题，设计层文字立即用它渲染。"),
                                  types: ["ttf", "otf", "ttc"]) else { return }
         do {
             try? ThemeLayout.save(root.canvas.layout, to: themeDir)
@@ -399,7 +399,7 @@ final class DesignWindowController: NSWindowController, NSWindowDelegate {
             changed()
             root.status.stringValue = "主题字体已设为 \((rel as NSString).lastPathComponent)"
         } catch {
-            alert("替换字体失败", error.localizedDescription)
+            alert(L("替换字体失败"), error.localizedDescription)
         }
     }
 
@@ -429,16 +429,16 @@ final class DesignWindowController: NSWindowController, NSWindowDelegate {
         let p = exportPixels()
         guard let data = DesignRenderer.png(root.canvas.layout, theme: theme,
                                             themeDir: themeDir, pixels: p) else {
-            alert("导出失败", "无法生成 \(p.0)×\(p.1) 的合成图")
+            alert(L("导出失败"), "无法生成 \(p.0)×\(p.1) 的合成图")
             return
         }
         guard let dest = savePanel(name: clean(themeName) + "-设计稿.png",
-                                   types: ["png"], title: "导出合成图 PNG") else { return }
+                                   types: ["png"], title: L("导出合成图 PNG")) else { return }
         do {
             try data.write(to: dest, options: Data.WritingOptions.atomic)
             root.status.stringValue = "已导出合成图 \(p.0)×\(p.1)：\(dest.lastPathComponent)"
         } catch {
-            alert("导出失败", error.localizedDescription)
+            alert(L("导出失败"), error.localizedDescription)
         }
     }
 
@@ -447,11 +447,13 @@ final class DesignWindowController: NSWindowController, NSWindowDelegate {
     /// (a design proof that intentionally includes the icons).
     @objc private func exportICNS() {
         let a = NSAlert()
-        a.messageText = "导出背景 ICNS"
-        a.informativeText = "生成 ic07(1x) + ic13(2x) 的真实 OpenCore 容器。\n\n「仅背景」适合作为 OpenCanopy 背景图（不会重复绘制图标）；「含元素合成稿」是设计效果图。"
-        a.addButton(withTitle: "仅背景")
-        a.addButton(withTitle: "含元素合成稿")
-        a.addButton(withTitle: "取消")
+        a.messageText = L("导出背景 ICNS")
+        a.informativeText = L("生成 ic07(1x) + ic13(2x) 的真实 OpenCore 容器。")
+            + "\n\n"
+            + L("「仅背景」适合作为 OpenCanopy 背景图（不会重复绘制图标）；「含元素合成稿」是设计效果图。")
+        a.addButton(withTitle: L("仅背景"))
+        a.addButton(withTitle: L("含元素合成稿"))
+        a.addButton(withTitle: L("取消"))
         let choice = a.runModal()
         guard choice != .alertThirdButtonReturn else { return }
 
@@ -466,17 +468,17 @@ final class DesignWindowController: NSWindowController, NSWindowDelegate {
                                             pixels: (w1, h1)),
               let png2 = DesignRenderer.png(l, theme: theme, themeDir: themeDir,
                                             pixels: (w2, h2)) else {
-            alert("导出失败", "无法生成 \(w1)×\(h1) / \(w2)×\(h2) 位图")
+            alert(L("导出失败"), "无法生成 \(w1)×\(h1) / \(w2)×\(h2) 位图")
             return
         }
         let data = ICNSConverter.container(png1x: png1, png2x: png2)
         guard let dest = savePanel(name: "Background.icns", types: ["icns"],
-                                   title: "保存 ICNS") else { return }
+                                   title: L("保存 ICNS")) else { return }
         do {
             try data.write(to: dest, options: Data.WritingOptions.atomic)
             root.status.stringValue = "已导出 \((choice == .alertFirstButtonReturn ? "仅背景" : "合成稿")) ICNS · ic07 \(w1)×\(h1) / ic13 \(w2)×\(h2)"
         } catch {
-            alert("导出失败", error.localizedDescription)
+            alert(L("导出失败"), error.localizedDescription)
         }
     }
 

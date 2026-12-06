@@ -164,7 +164,7 @@ enum ICNSConverter {
     static func icns(fromPNG png: Data, size1x: (Int, Int),
                      fit: ICNSFit = .contain) throws -> Data {
         guard let image = NSImage(data: png) else {
-            throw AppError.message("无法读取内存中的 PNG 数据")
+            throw AppError.message(L("无法读取内存中的 PNG 数据"))
         }
         let (w1, h1) = size1x
         let (w2, h2) = (w1 * 2, h1 * 2)

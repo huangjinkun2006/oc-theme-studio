@@ -11,7 +11,7 @@ import AppKit
 final class ICNSPreviewBox: NSView {
     override var isFlipped: Bool { true }
     var image: NSImage? { didSet { needsDisplay = true } }
-    var emptyText = "把 JPG / PNG 图片拖到这里" { didSet { needsDisplay = true } }
+    var emptyText = L("把 JPG / PNG 图片拖到这里") { didSet { needsDisplay = true } }
     var showDrop = false { didSet { needsDisplay = true } }
 
     override init(frame frameRect: NSRect) {
@@ -115,7 +115,7 @@ final class ICNSRootView: NSView {
         fitPop.addItems(withTitles: ICNSFit.allCases.map { $0.title })
         specPop.font = .systemFont(ofSize: 11.5)
         fitPop.font = .systemFont(ofSize: 11.5)
-        resultBox.emptyText = "选择原图后自动预览"
+        resultBox.emptyText = L("选择原图后自动预览")
         note.stringValue = """
         自动判断：接近正方形 → 启动项图标 128×128；宽屏 / 竖屏 → 背景（保持原始比例）。\
         「原始尺寸」按图片像素 1x / 2x 输出。生成的 .icns 与真实 OpenCore 主题结构一致。\
@@ -237,7 +237,7 @@ final class ICNSWindowController: NSWindowController, NSWindowDelegate {
             contentRect: NSRect(x: 0, y: 0, width: 900, height: 620),
             styleMask: [.titled, .closable, .miniaturizable, .resizable],
             backing: .buffered, defer: false)
-        window.title = "图片转 ICNS · OC Theme Studio"
+        window.title = L("图片转 ICNS · OC Theme Studio")
         window.minSize = NSSize(width: 760, height: 560)
         window.center()
         window.setFrameAutosaveName("OCThemeStudioSwiftICNS")
@@ -344,11 +344,11 @@ final class ICNSWindowController: NSWindowController, NSWindowDelegate {
         let r = root
         guard let u = sourceURL else {
             r.resultBox.image = nil
-            r.resultInfo.stringValue = "转换结果将显示在这里"
+            r.resultInfo.stringValue = L("转换结果将显示在这里")
             return
         }
         r.resultBox.image = ICNSConverter.preview(u, spec: spec, fit: fit)
-        r.resultBox.emptyText = "无法预览"
+        r.resultBox.emptyText = L("无法预览")
         guard let src = try? ICNSConverter.load(u) else { return }
         let resolved = ICNSConverter.resolve(spec, pixels: src.pixels)
         let (w1, h1) = ICNSConverter.size1x(spec, pixels: src.pixels.0, src.pixels.1)
@@ -379,7 +379,7 @@ final class ICNSWindowController: NSWindowController, NSWindowDelegate {
                                                        isDirectory: true)
         try? FileManager.default.createDirectory(at: tmp, withIntermediateDirectories: true)
         let dest = tmp.appendingPathComponent(name)
-        setWorking(true, "正在转换…")
+        setWorking(true, L("正在转换…"))
         DispatchQueue.global(qos: .userInitiated).async {
             let result: Result<ICNSConvertInfo, Error>
             do {
@@ -405,7 +405,7 @@ final class ICNSWindowController: NSWindowController, NSWindowDelegate {
 
     @objc private func pickImage() {
         let p = NSOpenPanel()
-        p.message = "选择要转换的 JPG / PNG 图片（也可直接拖进窗口）"
+        p.message = L("选择要转换的 JPG / PNG 图片（也可直接拖进窗口）")
         p.canChooseFiles = true
         p.canChooseDirectories = false
         p.allowsMultipleSelection = false
@@ -420,7 +420,7 @@ final class ICNSWindowController: NSWindowController, NSWindowDelegate {
         produce { [weak self] tmp in
             guard let self = self else { return }
             let p = NSSavePanel()
-            p.title = "保存 ICNS"
+            p.title = L("保存 ICNS")
             p.nameFieldStringValue = self.outputName()
             Design.FileType.allow(["icns"], on: p)
             p.canCreateDirectories = true
@@ -434,7 +434,7 @@ final class ICNSWindowController: NSWindowController, NSWindowDelegate {
                     self.root.status.stringValue = "已保存 \(u.lastPathComponent)"
                     NSWorkspace.shared.activateFileViewerSelecting([u])
                 } catch {
-                    self.alert("保存失败", error.localizedDescription)
+                    self.alert(L("保存失败"), error.localizedDescription)
                 }
             }
         }
@@ -446,10 +446,10 @@ final class ICNSWindowController: NSWindowController, NSWindowDelegate {
             guard let self = self else { return }
             do {
                 _ = try addThemeAssets(dir, files: [tmp])
-                self.root.status.stringValue = "已加入当前主题"
+                self.root.status.stringValue = L("已加入当前主题")
                 self.onApplied?(nil)
             } catch {
-                self.alert("加入主题失败", error.localizedDescription)
+                self.alert(L("加入主题失败"), error.localizedDescription)
             }
         }
     }
@@ -463,7 +463,7 @@ final class ICNSWindowController: NSWindowController, NSWindowDelegate {
                 self.root.status.stringValue = "已替换 \((rel as NSString).lastPathComponent)"
                 self.onApplied?(newRel)
             } catch {
-                self.alert("替换资源失败", error.localizedDescription)
+                self.alert(L("替换资源失败"), error.localizedDescription)
             }
         }
     }
@@ -481,7 +481,7 @@ final class ICNSWindowController: NSWindowController, NSWindowDelegate {
         a.messageText = title
         a.informativeText = text
         a.alertStyle = .critical
-        a.addButton(withTitle: "好")
+        a.addButton(withTitle: L("好"))
         if let w = window { a.beginSheetModal(for: w, completionHandler: nil) }
         else { a.runModal() }
     }

@@ -1,5 +1,6 @@
 import AppKit
 import ImageIO
+import QuartzCore
 
 // MARK: - Small factory helpers
 
@@ -55,7 +56,9 @@ enum UI {
                       weight: NSFont.Weight = .regular,
                       color: NSColor = Design.Color.text,
                       align: NSTextAlignment = .left) -> NSTextField {
-        let f = NSTextField(labelWithString: text)
+        // Every factory funnels its caption through L() so the whole UI
+        // follows the language picker without touching 250+ call sites.
+        let f = NSTextField(labelWithString: L(text))
         f.font = .systemFont(ofSize: size, weight: weight)
         f.textColor = color
         f.alignment = align
@@ -69,16 +72,11 @@ enum UI {
               weight: .semibold, color: Design.Color.textSecondary)
     }
 
-    /// Slightly stronger section heading for the dense EFI/right-hand panel.
-    /// Keeps the native look but gives each group a clear entry point.
+    /// Group heading in the right-hand panel. System Settings uses plain
+    /// secondary-label headings — no coloured bar, no accent hue.
     static func panelSection(_ text: String) -> NSTextField {
-        let f = PanelSectionLabel(frame: .zero)
-        f.cell = AccentBarCell(textCell: text)
-        f.stringValue = text
-        f.font = Design.Font.semibold(Design.Font.smallStrong)
-        f.textColor = Design.Color.accent
-        f.lineBreakMode = .byTruncatingTail
-        f.isSelectable = false
+        let f = label(text, size: Design.Font.smallStrong,
+                      weight: .semibold, color: Design.Color.textSecondary)
         return f
     }
 
@@ -87,7 +85,7 @@ enum UI {
     /// standard NSTextField API (`stringValue`, lineBreakMode, …).
     static func statusPanel(_ text: String, size: CGFloat = Design.Font.smallStrong,
                             color: NSColor = Design.Color.textSecondary) -> NSTextField {
-        let f = StatusPanelLabel(text)
+        let f = StatusPanelLabel(L(text))
         f.font = Design.Font.regular(size)
         f.textColor = color
         f.lineBreakMode = .byWordWrapping
@@ -98,35 +96,71 @@ enum UI {
 
     static func button(_ title: String, height: CGFloat = 30,
                        accent: Bool = false) -> NSButton {
-        let b = NSButton(title: title, target: nil, action: nil)
-        b.bezelStyle = .rounded
+        let t = L(title)
+        let b = NSButton(title: t, target: nil, action: nil)
         b.controlSize = .regular
-        b.font = .systemFont(ofSize: Design.Font.body, weight: accent ? .semibold : .medium)
         b.frame.size.height = height
-        if accent {
+        if AppTheme.shared.current == .aero {
+            let cell = AeroButtonCell(textCell: t)
+            cell.aeroPrimary = accent
+            cell.font = .systemFont(ofSize: Design.Font.body,
+                                    weight: accent ? .semibold : .medium)
+            b.cell = cell
+        } else {
+            // macOS 26: official AppKit rounded bezel + system accent tint.
+            b.bezelStyle = .rounded
+            b.isBordered = true
+            b.font = .systemFont(ofSize: Design.Font.body,
+                                 weight: accent ? .semibold : .medium)
+            if accent {
+                b.bezelColor = Design.Color.accent
+                b.contentTintColor = .white
+            } else {
+                b.contentTintColor = Design.Color.text
+            }
+        }
+        if accent { b.keyEquivalent = "\r" }
+        return b
+    }
+
+    /// Primary action. Aero = self-drawn glossy; macOS 26 = native rounded
+    /// bezel tinted with the system accent colour (no custom drawing).
+    static func primaryButton(_ title: String, height: CGFloat = 30) -> NSButton {
+        let t = L(title)
+        let b = NSButton(title: t, target: nil, action: nil)
+        b.controlSize = .regular
+        b.frame.size.height = height
+        if AppTheme.shared.current == .aero {
+            let cell = AeroButtonCell(textCell: t)
+            cell.aeroPrimary = true
+            cell.font = Design.Font.semibold(Design.Font.body)
+            b.cell = cell
+        } else {
+            b.bezelStyle = .rounded
+            b.isBordered = true
+            b.font = Design.Font.semibold(Design.Font.body)
             b.bezelColor = Design.Color.accent
             b.contentTintColor = .white
-            b.keyEquivalent = "\r"
         }
         return b
     }
 
-    /// Quiet secondary button used across all three columns. Keeps native
-    /// accessibility/keyboard behaviour, but replaces the default grey bezel
-    /// with a restrained surface + hairline border so the UI reads as one set.
+    /// Soften a secondary button's font. Aero buttons draw themselves via the
+    /// cell; macOS 26 buttons keep the native bezel and only normalise font.
     static func soften(_ b: NSButton, fontSize: CGFloat = Design.Font.small) {
-        b.isBordered = false
-        b.wantsLayer = true
-        b.layer?.backgroundColor = Design.Color.surface.cgColor
-        b.layer?.cornerRadius = Design.Radius.control
-        b.layer?.borderWidth = 1
-        b.layer?.borderColor = Design.Color.separator.withAlphaComponent(0.8).cgColor
+        if b.cell is AeroButtonCell {
+            b.cell?.font = .systemFont(ofSize: fontSize, weight: .medium)
+            return
+        }
+        b.isBordered = true
+        b.bezelStyle = .rounded
+        b.controlSize = .regular
         b.contentTintColor = Design.Color.text
-        b.font = .systemFont(ofSize: fontSize, weight: .medium)
+        b.font = .systemFont(ofSize: fontSize, weight: .regular)
     }
 
     static func checkbox(_ title: String, on: Bool = true) -> NSButton {
-        let b = NSButton(checkboxWithTitle: title, target: nil, action: nil)
+        let b = NSButton(checkboxWithTitle: L(title), target: nil, action: nil)
         b.state = on ? .on : .off
         b.font = Design.Font.regular(Design.Font.small)
         b.frame.size.height = 22
@@ -135,7 +169,7 @@ enum UI {
 
     static func field(_ placeholder: String, value: String = "") -> NSTextField {
         let f = NSTextField(string: value)
-        f.placeholderString = placeholder
+        f.placeholderString = L(placeholder)
         f.font = Design.Font.regular()
         f.bezelStyle = .roundedBezel
         f.frame.size.height = 28
@@ -146,7 +180,7 @@ enum UI {
         let box = NSBox()
         box.boxType = .custom
         box.fillColor = Design.Color.surface
-        box.borderColor = Design.Color.separator
+        box.borderColor = Design.Color.glassEdge
         box.borderWidth = 1
         box.cornerRadius = Design.Radius.card
         box.title = title ?? ""
@@ -154,14 +188,23 @@ enum UI {
         return box
     }
 
-    /// Shared elevated-surface treatment for the modern card layout. Keeps a
-    /// hairline edge so cards stay readable in both light and dark appearance.
+    /// Shared surface treatment. Aero = translucent glass with bright rim and
+    /// soft shadow; macOS 26 = flat native surface with a hairline edge.
     static func surface(_ view: NSView, radius: CGFloat = Design.Radius.card) {
         view.wantsLayer = true
-        view.layer?.backgroundColor = Design.Color.background.cgColor
+        view.layer?.backgroundColor = Design.Color.surface.cgColor
         view.layer?.cornerRadius = radius
         view.layer?.borderWidth = 1
-        view.layer?.borderColor = Design.Color.separator.withAlphaComponent(0.8).cgColor
+        view.layer?.borderColor = Design.Color.glassEdge.cgColor
+        view.layer?.masksToBounds = false
+        if AppTheme.shared.current == .aero {
+            view.layer?.shadowColor = NSColor(calibratedWhite: 0.25, alpha: 1).cgColor
+            view.layer?.shadowOpacity = 0.12
+            view.layer?.shadowOffset = NSSize(width: 0, height: -2)
+            view.layer?.shadowRadius = 6
+        } else {
+            view.layer?.shadowOpacity = 0
+        }
     }
 
     /// Adds an SF Symbol to a button without changing its target/action. Used
@@ -193,23 +236,6 @@ enum UI {
     }
 }
 
-/// NSTextFieldCell that draws a short accent bar before the title. Used only
-/// by the dense right-hand EFI panel for clear group entry points.
-final class AccentBarCell: NSTextFieldCell {
-    override func draw(withFrame frame: NSRect, in controlView: NSView) {
-        let h = max(1, frame.height - 6)
-        let bar = NSBezierPath(roundedRect: NSRect(x: frame.minX + 1,
-                                                   y: frame.minY + 3,
-                                                   width: 3, height: h),
-                               xRadius: 1.5, yRadius: 1.5)
-        Design.Color.accent.setFill()
-        bar.fill()
-        super.draw(withFrame: NSRect(x: frame.minX + 11, y: frame.minY,
-                                     width: max(10, frame.width - 11), height: frame.height),
-                   in: controlView)
-    }
-}
-
 /// Text cell with real inner padding, so status paragraphs do not touch the
 /// rounded panel edge.
 final class InsetTextFieldCell: NSTextFieldCell {
@@ -220,11 +246,6 @@ final class InsetTextFieldCell: NSTextFieldCell {
     override func titleRect(forBounds rect: NSRect) -> NSRect {
         drawingRect(forBounds: rect)
     }
-}
-
-final class PanelSectionLabel: NSTextField {
-    override init(frame frameRect: NSRect) { super.init(frame: frameRect) }
-    required init?(coder: NSCoder) { fatalError("init(coder:) unsupported") }
 }
 
 /// Status text with a subtle rounded surface and padding. Kept as an
@@ -242,7 +263,7 @@ final class StatusPanelLabel: NSTextField {
         layer?.backgroundColor = Design.Color.surface.cgColor
         layer?.cornerRadius = Design.Radius.card
         layer?.borderWidth = 1
-        layer?.borderColor = Design.Color.separator.withAlphaComponent(0.75).cgColor
+        layer?.borderColor = Design.Color.glassEdge.cgColor
         cell = InsetTextFieldCell(textCell: "")
     }
     required init?(coder: NSCoder) { fatalError("init(coder:) unsupported") }
@@ -262,6 +283,9 @@ final class PanelGroupView: NSView {
 
     let titleF: NSTextField
     private let surface = NSView()
+    /// Layout slot: the surface itself (Aero / old macOS) or an official
+    /// NSGlassEffectView wrapping the surface (macOS 26 theme).
+    private var surfaceHost: NSView!
     private var rows: [(view: NSView, height: CGFloat)] = []
 
     var spacing: CGFloat = 8
@@ -282,9 +306,19 @@ final class PanelGroupView: NSView {
     }
 
     private func commonInit() {
-        UI.surface(surface)
+        if LiquidGlass.isActive {
+            // macOS 26: let the system draw the glass; clear our custom fill so
+            // the effect can show the window backdrop through the card.
+            surface.wantsLayer = true
+            surface.layer?.backgroundColor = NSColor.clear.cgColor
+            surface.layer?.borderWidth = 0
+            surface.layer?.shadowOpacity = 0
+        } else {
+            UI.surface(surface)
+        }
+        surfaceHost = LiquidGlass.host(for: surface, cornerRadius: Design.Radius.card)
         addSubview(titleF)
-        addSubview(surface)
+        addSubview(surfaceHost)
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) unsupported") }
@@ -299,8 +333,12 @@ final class PanelGroupView: NSView {
         titleF.frame = NSRect(x: inset, y: 2,
                               width: max(10, bounds.width - inset * 2), height: 18)
         let top = headerHeight
-        surface.frame = NSRect(x: 0, y: top, width: bounds.width,
+        let hostFrame = NSRect(x: 0, y: top, width: bounds.width,
                                height: max(0, bounds.height - top))
+        surfaceHost.frame = hostFrame
+        // In both cases the surface fills its host (glass view places its
+        // contentView as a subview; we still give it explicit geometry).
+        surface.frame = (surfaceHost === surface) ? hostFrame : surfaceHost.bounds
         var y = inset
         for row in rows where !row.view.isHidden {
             row.view.frame = NSRect(x: inset, y: y,
@@ -425,7 +463,7 @@ final class ThemeRowView: NSTableCellView {
             thumb.image = nil
         }
         nameF.stringValue = t.name
-        let stat = "\(t.icons.count) 个图标 · \(t.fileCount) 文件 · \(t.sizeText)"
+        let stat = LF("%d 个图标 · %d 文件 · %@", t.icons.count, t.fileCount, t.sizeText)
         metaF.stringValue = stat
         if !t.tag.isEmpty {
             tagF.isHidden = false
@@ -467,12 +505,12 @@ final class EFIRowView: NSTableCellView {
         nameF.stringValue = p.device + (p.current ? "  ★" : "")
         nameF.textColor = p.current ? .controlAccentColor : .labelColor
         subF.stringValue = "\(p.volumeName.isEmpty ? "EFI 分区" : p.volumeName) · \(p.sizeText)" +
-                           (p.mounted ? " · 已挂载" : " · 未挂载")
+                           (p.mounted ? L(" · 已挂载") : L(" · 未挂载"))
         var tags: [String] = []
-        if p.sameDisk { tags.append("系统盘") }
-        if p.hasConfig { tags.append("含 OC 配置") }
+        if p.sameDisk { tags.append(L("系统盘")) }
+        if p.hasConfig { tags.append(L("含 OC 配置")) }
         else if p.hasOC { tags.append("含 OC") }
-        if p.mounted { tags.append("已挂载") }
+        if p.mounted { tags.append(L("已挂载")) }
         badgesF.stringValue = tags.joined(separator: "  ·  ")
         badgesF.textColor = p.hasConfig ? Design.Color.success : Design.Color.textSecondary
     }

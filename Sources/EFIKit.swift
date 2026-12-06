@@ -76,8 +76,8 @@ struct BootChimeAsset {
     var advice = ""
 
     var shortState: String {
-        if selectedName.isEmpty { return "音效文件缺失" }
-        return ok ? "音效文件 \(selectedName) 可用" : "音效文件异常"
+        if selectedName.isEmpty { return L("音效文件缺失") }
+        return ok ? "音效文件 \(selectedName) 可用" : L("音效文件异常")
     }
 }
 
@@ -86,7 +86,7 @@ struct BootChimeAsset {
 /// decoding is deliberately left to OpenCore; this is a preflight check.
 func validateBootChimeWAV(_ url: URL) -> (ok: Bool, detail: String) {
     guard let data = try? Data(contentsOf: url), data.count >= 44 else {
-        return (false, "WAV 文件无法读取或小于 44 字节")
+        return (false, L("WAV 文件无法读取或小于 44 字节"))
     }
     let b = [UInt8](data)
     func asc(_ off: Int, _ n: Int) -> String {
@@ -133,7 +133,7 @@ func validateBootChimeWAV(_ url: URL) -> (ok: Bool, detail: String) {
     guard format == 1 else {
         return (false, "WAVE 不是 PCM 格式（format=\(format)），请转成 16-bit PCM WAV")
     }
-    guard channels >= 1 else { return (false, "WAV 声道数无效") }
+    guard channels >= 1 else { return (false, L("WAV 声道数无效")) }
     let rates: Set<UInt32> = [8000, 11000, 16000, 22050, 32000, 44100,
                               48000, 88000, 96000, 192000]
     guard rates.contains(rate) else {
@@ -143,7 +143,7 @@ func validateBootChimeWAV(_ url: URL) -> (ok: Bool, detail: String) {
     guard widths.contains(bits) else {
         return (false, "WAV 位深 \(bits)-bit 不在 OpenCore 支持列表")
     }
-    guard dataSize > 0 else { return (false, "WAV 没有音频数据") }
+    guard dataSize > 0 else { return (false, L("WAV 没有音频数据")) }
     return (true, "WAV PCM \(rate / 1000)kHz · \(bits)-bit · \(channels)ch · \(dataSize) 字节")
 }
 
@@ -152,7 +152,7 @@ func validateBootChimeWAV(_ url: URL) -> (ok: Bool, detail: String) {
 /// worth flagging: it can silently block an otherwise valid wav file.
 func validateBootChimeMP3(_ url: URL) -> (ok: Bool, detail: String) {
     guard let data = try? Data(contentsOf: url), data.count > 128 else {
-        return (false, "MP3 文件无法读取或为空")
+        return (false, L("MP3 文件无法读取或为空"))
     }
     let head = [UInt8](data.prefix(4096))
     let hasID3 = head.count >= 3 && head[0] == 0x49 && head[1] == 0x44 && head[2] == 0x33
@@ -164,7 +164,7 @@ func validateBootChimeMP3(_ url: URL) -> (ok: Bool, detail: String) {
         }
     }
     guard hasID3 || hasSync else {
-        return (false, "MP3 文件头异常，OpenCore 不会回退到 WAV，请删除或修复该 mp3")
+        return (false, L("MP3 文件头异常，OpenCore 不会回退到 WAV，请删除或修复该 mp3"))
     }
     return (true, "MP3 \(data.count) 字节（基础头校验通过）")
 }
@@ -173,7 +173,7 @@ func validateBootChimeMP3(_ url: URL) -> (ok: Bool, detail: String) {
 /// Everything becomes 16-bit PCM / 44.1 kHz / stereo: OpenCore prefers .mp3,
 /// so leaving a stale mp3 next to a new wav would silently play the old sound.
 private func prepareBootChimeWAV(from source: URL) -> (url: URL?, tempDir: URL?, detail: String) {
-    guard efiIsFile(source) else { return (nil, nil, "找不到所选的音频文件") }
+    guard efiIsFile(source) else { return (nil, nil, L("找不到所选的音频文件")) }
     if source.pathExtension.lowercased() == "wav" {
         let v = validateBootChimeWAV(source)
         guard v.ok else { return (nil, nil, "WAV 校验失败：\(v.detail)") }
@@ -671,7 +671,7 @@ private func validateMount(_ mount: String) throws -> String {
         throw EFIError.message("挂载点无效：只允许 /Volumes 下的 EFI 卷")
     }
     guard efiIsDir(URL(fileURLWithPath: p)) else {
-        throw EFIError.message("挂载点不存在，请先挂载 EFI 分区")
+        throw EFIError.message(L("挂载点不存在，请先挂载 EFI 分区"))
     }
     return p
 }
@@ -773,14 +773,14 @@ enum EFIActions {
     }
 
     static func mount(device dev: String) -> ActionResult {
-        guard validDevice(dev) else { return .fail("无效的分区标识") }
+        guard validDevice(dev) else { return .fail(L("无效的分区标识")) }
         let done = runRoot(["/usr/sbin/diskutil mount " + shq(dev)])
         if !done.ok { return .fail(done.message) }
         return ActionResult(ok: true, message: "已挂载 \(dev)", scan: EFIScanResult.scan())
     }
 
     static func unmount(device dev: String) -> ActionResult {
-        guard validDevice(dev) else { return .fail("无效的分区标识") }
+        guard validDevice(dev) else { return .fail(L("无效的分区标识")) }
         let done = runRoot(["/usr/sbin/diskutil unmount " + shq(dev)])
         if !done.ok { return .fail(done.message) }
         return ActionResult(ok: true, message: "已卸载 \(dev)", scan: EFIScanResult.scan())
@@ -788,9 +788,9 @@ enum EFIActions {
 
     /// Confirm that the chosen mount point really belongs to the chosen device.
     private static func verify(device dev: String, mount: String) throws -> String {
-        guard validDevice(dev) else { throw EFIError.message("无效的分区标识") }
+        guard validDevice(dev) else { throw EFIError.message(L("无效的分区标识")) }
         let mp = try validateMount(mount)
-        guard let info = diskutilInfo(dev) else { throw EFIError.message("无法确认 EFI 设备") }
+        guard let info = diskutilInfo(dev) else { throw EFIError.message(L("无法确认 EFI 设备")) }
         let actual = asString(info["MountPoint"])
         guard !actual.isEmpty,
               URL(fileURLWithPath: actual).standardizedFileURL.path == mp else {
@@ -1025,7 +1025,7 @@ enum EFIActions {
     /// 内部实现：只依赖一个 EFI/OC 目录，便于离线验证打包内容而不必挂载真实分区。
     static func makeConfigPackage(oc: URL, volumeName: String, to zip: URL) throws -> URL {
         guard efiIsDir(oc) else {
-            throw EFIError.message("该 EFI 分区中未找到 EFI/OC 目录，请确认选择了正确的分区")
+            throw EFIError.message(L("该 EFI 分区中未找到 EFI/OC 目录，请确认选择了正确的分区"))
         }
         let cfg = oc.appendingPathComponent("config.plist")
         guard let cfgData = try? Data(contentsOf: cfg), let pl = plistRead(cfgData) else {
@@ -1078,7 +1078,7 @@ enum EFIActions {
                          ["-c", "-k", "--norsrc", "--noextattr", stage.path, zip.path],
                          timeout: 240)
         if !r.ok {
-            throw EFIError.message("打包失败：" + (r.err.isEmpty ? r.out : r.err))
+            throw EFIError.message(L("打包失败：") + (r.err.isEmpty ? r.out : r.err))
         }
         return zip
     }
@@ -1131,12 +1131,12 @@ enum EFIActions {
                                      mount: String) throws -> ActionResult {
         do {
             guard efiIsDir(oc) else {
-                throw EFIError.message("目标分区中未找到 EFI/OC 目录，已中止安装")
+                throw EFIError.message(L("目标分区中未找到 EFI/OC 目录，已中止安装"))
             }
             try assertVaultSafe(oc: oc)
             let cfg = oc.appendingPathComponent("config.plist")
             guard let cfgData = try? Data(contentsOf: cfg), let pl = plistRead(cfgData) else {
-                throw EFIError.message("目标分区的 config.plist 不存在或无法解析，已中止安装")
+                throw EFIError.message(L("目标分区的 config.plist 不存在或无法解析，已中止安装"))
             }
 
             let extract = Paths.scratch.appendingPathComponent(
@@ -1147,7 +1147,7 @@ enum EFIActions {
             let root = try packageRoot(in: extract)
             let mf = jsonRead(root.appendingPathComponent("oc-efi-manifest.json")) ?? [:]
             guard asString(mf["kind"]) == "oc-efi-config" else {
-                throw EFIError.message("EFI 配置包格式不正确，已中止安装")
+                throw EFIError.message(L("EFI 配置包格式不正确，已中止安装"))
             }
             let pkgOC = root.appendingPathComponent("EFI/OC", isDirectory: true)
             let pkgRes = pkgOC.appendingPathComponent("Resources", isDirectory: true)
@@ -1156,21 +1156,21 @@ enum EFIActions {
             }
             let pkgCfg = pkgOC.appendingPathComponent("config.plist")
             guard let pkgData = try? Data(contentsOf: pkgCfg), let pkgPl = plistRead(pkgData) else {
-                throw EFIError.message("EFI 配置包中缺少最小 config.plist，已中止安装")
+                throw EFIError.message(L("EFI 配置包中缺少最小 config.plist，已中止安装"))
             }
             let pkgBoot = asDict(asDict(pkgPl["Misc"])["Boot"])
             let layout = variantLayout(asString(pkgBoot["PickerVariant"]),
                                        fallback: asString(mf["variantRelative"]))
             let imageComps = layout.relative.split(separator: "/").map(String.init)
             guard !imageComps.isEmpty else {
-                throw EFIError.message("EFI 配置包没有有效的 PickerVariant，已中止安装")
+                throw EFIError.message(L("EFI 配置包没有有效的 PickerVariant，已中止安装"))
             }
 
             // 备份编号需匹配 restore() 的白名单正则，后缀用 t_ + 十六进制串；
             // 用随机十六进制避免同一秒内连续安装时备份目录重名。
             let suffix = "t_" + String(UUID().uuidString.prefix(8)).lowercased()
             let backup = try makeBackup(oc: oc, device: dev, mount: mount,
-                                        theme: "EFI 配置包", suffix: suffix)
+                                        theme: L("EFI 配置包"), suffix: suffix)
             let stage = Paths.scratch.appendingPathComponent(
                 "efi_stage_" + UUID().uuidString, isDirectory: true)
             defer { try? fm.removeItem(at: stage) }
@@ -1191,7 +1191,7 @@ enum EFIActions {
                 return names.filter { ($0 as NSString).pathExtension.lowercased() == "icns" }
             }
             guard !icnsIn(srcImage).isEmpty || !icnsIn(targetImage).isEmpty else {
-                throw EFIError.message("EFI 配置包与目标分区都没有该 PickerVariant 的图标，安装后启动菜单会回退到文本模式，已中止安装")
+                throw EFIError.message(L("EFI 配置包与目标分区都没有该 PickerVariant 的图标，安装后启动菜单会回退到文本模式，已中止安装"))
             }
             if efiIsDir(srcImage) { try copyTree(srcImage, stageImage) }
             for folder in ["Font", "Label", "Audio"] {
@@ -1252,7 +1252,7 @@ enum EFIActions {
             let mp = try verify(device: dev, mount: mount)
             let oc = URL(fileURLWithPath: mp).appendingPathComponent("EFI/OC", isDirectory: true)
             guard efiIsDir(oc) else {
-                throw EFIError.message("该 EFI 分区中未找到 EFI/OC 目录，请确认选择了正确的分区")
+                throw EFIError.message(L("该 EFI 分区中未找到 EFI/OC 目录，请确认选择了正确的分区"))
             }
             try assertVaultSafe(oc: oc)
             let cfg = oc.appendingPathComponent("config.plist")
@@ -1267,7 +1267,7 @@ enum EFIActions {
             progress?(0.24, "配置已读取，正在备份现有 Resources 与 config.plist…")
             let backup = try makeBackup(oc: oc, device: dev, mount: mp,
                                         theme: theme.name, suffix: theme.id)
-            progress?(0.34, "备份完成，正在校验主题资源…")
+            progress?(0.34, L("备份完成，正在校验主题资源…"))
 
             // 2) Stage the theme files locally.
             try fm.createDirectory(at: Paths.scratch, withIntermediateDirectories: true)
@@ -1361,7 +1361,7 @@ enum EFIActions {
                     try fm.copyItem(at: source, to: out)
                 }
             }
-            progress?(0.66, "正在补齐必需图标与字体…")
+            progress?(0.66, L("正在补齐必需图标与字体…"))
 
             // The mandatory icons are the ones OpenCanopy cannot start without:
             // their index is below ICON_NUM_MANDATORY, so a missing or broken
@@ -1456,7 +1456,7 @@ enum EFIActions {
                 }
             }
             guard stillMissing.isEmpty else {
-                throw EFIError.message("必需图标（"
+                throw EFIError.message(L("必需图标（")
                     + stillMissing.prefix(6).joined(separator: "、")
                     + "）缺少或校验不通过，且本机 EFI 与内置基底都没有可用于自动补齐的合法 ICNS，已取消写入 EFI。")
             }
@@ -1480,7 +1480,7 @@ enum EFIActions {
             // 3) Privileged transactional commit. The full Resources tree is
             // staged with the new payload overlaid, so other picker variants
             // survive, and the old tree is kept for rollback.
-            progress?(0.80, "正在准备 EFI 事务写入…")
+            progress?(0.80, L("正在准备 EFI 事务写入…"))
             let tx = transactionalWriteLines(
                 oc: oc, mount: mp,
                 baseResources: oc.appendingPathComponent("Resources", isDirectory: true),
@@ -1488,12 +1488,12 @@ enum EFIActions {
                 config: stage.appendingPathComponent("config.plist"),
                 replaceResources: true)
             let canopyFile = efiIsFile(oc.appendingPathComponent("Drivers/OpenCanopy.efi"))
-            progress?(0.86, "正在写入 EFI（可能弹管理员密码）…")
+            progress?(0.86, L("正在写入 EFI（可能弹管理员密码）…"))
             let done = runEFIWrite(tx.lines, mount: mp)
             if !done.ok {
                 return ActionResult(ok: false, message: done.message, backupId: backup.id)
             }
-            progress?(0.96, "EFI 写入完成，正在读回校验…")
+            progress?(0.96, L("EFI 写入完成，正在读回校验…"))
             var warning = ""
             if !canopyFile {
                 warning = "\n⚠️ EFI/OC/Drivers 缺少 OpenCanopy.efi，图形菜单不会加载。请放入与 OpenCore 同版本的驱动。"
@@ -1523,7 +1523,7 @@ enum EFIActions {
                 warning += "\nℹ️ 已为 \(canopyFilled.count) 个分类图标补上通用版副本"
                     + "（\(canopyFilled.joined(separator: "、"))），避免对应启动项只剩文字。"
             }
-            progress?(0.99, "写入完成，正在整理结果…")
+            progress?(0.99, L("写入完成，正在整理结果…"))
             return ActionResult(ok: true,
                                 message: "已把「\(theme.name)」写入 EFI/OC/Resources/Image/\(layout.relative)，"
                                     + "PickerVariant = \(layout.config)" + warning
@@ -1589,7 +1589,7 @@ enum EFIActions {
             pl["UEFI"] = uefi
 
             let backup = try makeBackup(oc: oc, device: dev, mount: mp,
-                                        theme: "安装 OpenCanopy 驱动前快照",
+                                        theme: L("安装 OpenCanopy 驱动前快照"),
                                         suffix: "canopy")
 
             // makeBackup snapshots Resources + config.plist but not Drivers.
@@ -1699,7 +1699,7 @@ enum EFIActions {
             pl["UEFI"] = uefi
 
             let backup = try makeBackup(oc: oc, device: dev, mount: mp,
-                                        theme: "开机音效修改前快照",
+                                        theme: L("开机音效修改前快照"),
                                         suffix: "chime")
 
             let stagedCfg = try PropertyListSerialization.data(fromPropertyList: pl,
@@ -1767,7 +1767,7 @@ enum EFIActions {
             pl["UEFI"] = uefi
 
             let backup = try makeBackup(oc: oc, device: dev, mount: mp,
-                                        theme: "更换开机音效前快照",
+                                        theme: L("更换开机音效前快照"),
                                         suffix: "chime")
             Paths.ensure()
             let stageRoot = Paths.scratch.appendingPathComponent("chime-stage-\(UUID().uuidString)", isDirectory: true)
@@ -1824,7 +1824,7 @@ enum EFIActions {
                 throw EFIError.message("无效的备份编号")
             }
             let bdir = Paths.backups.appendingPathComponent(backupId, isDirectory: true)
-            guard efiIsDir(bdir) else { throw EFIError.message("备份不存在") }
+            guard efiIsDir(bdir) else { throw EFIError.message(L("备份不存在")) }
             let mp = try verify(device: dev, mount: mount)
 
             // Bind the snapshot to the EFI it came from. A device identifier
@@ -1835,13 +1835,13 @@ enum EFIActions {
             var legacyWarning = ""
             if !savedUUID.isEmpty || !currentUUID.isEmpty {
                 guard !currentUUID.isEmpty else {
-                    throw EFIError.message("无法读取当前分区 UUID，已拒绝恢复以避免写错 EFI")
+                    throw EFIError.message(L("无法读取当前分区 UUID，已拒绝恢复以避免写错 EFI"))
                 }
                 guard !savedUUID.isEmpty else {
-                    throw EFIError.message("该旧备份缺少分区 UUID，已拒绝恢复；请用新版重新备份后再恢复")
+                    throw EFIError.message(L("该旧备份缺少分区 UUID，已拒绝恢复；请用新版重新备份后再恢复"))
                 }
                 guard savedUUID.caseInsensitiveCompare(currentUUID) == .orderedSame else {
-                    throw EFIError.message("备份来自另一块 EFI 分区（UUID 不匹配），已拒绝恢复")
+                    throw EFIError.message(L("备份来自另一块 EFI 分区（UUID 不匹配），已拒绝恢复"))
                 }
             } else {
                 let savedDev = asString(bmeta["device"])
@@ -1856,11 +1856,11 @@ enum EFIActions {
             let bcfgCheck = bdir.appendingPathComponent("config.plist")
             let bresCheck = bdir.appendingPathComponent("Resources", isDirectory: true)
             guard efiIsFile(bcfgCheck) || efiIsDir(bresCheck) else {
-                throw EFIError.message("备份内容为空或损坏，已拒绝恢复")
+                throw EFIError.message(L("备份内容为空或损坏，已拒绝恢复"))
             }
             let oc = URL(fileURLWithPath: mp).appendingPathComponent("EFI/OC", isDirectory: true)
             guard efiIsDir(oc) else {
-                throw EFIError.message("该分区中未找到 EFI/OC 目录，已中止恢复")
+                throw EFIError.message(L("该分区中未找到 EFI/OC 目录，已中止恢复"))
             }
             try assertVaultSafe(oc: oc)
 

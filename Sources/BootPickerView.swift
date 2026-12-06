@@ -71,6 +71,7 @@ final class BootPickerView: NSView {
 
             drawBadge(in: screen)
             drawEntries(in: screen)
+            drawToolbar(in: screen)
         }
         NSGraphicsContext.restoreGraphicsState()
 
@@ -119,8 +120,8 @@ final class BootPickerView: NSView {
 
     private func drawBadge(in screen: NSRect) {
         let variant = theme?.pickerVariant ?? ""
-        let text = theme == nil ? "OpenCore · Boot Picker 预览"
-            : (variant.isEmpty ? (theme?.demo == true ? "内置示例主题" : theme?.source ?? "")
+        let text = theme == nil ? L("OpenCore · Boot Picker 预览")
+            : (variant.isEmpty ? (theme?.demo == true ? L("内置示例主题") : theme?.source ?? "")
                                : "Variant: " + variant)
         let attrs: [NSAttributedString.Key: Any] = [
             .font: NSFont.systemFont(ofSize: 10.5, weight: .medium),
@@ -141,7 +142,7 @@ final class BootPickerView: NSView {
         // 按启动项显示（名字 + Logo 的策展列表），不是主题里的全部图标素材。
         let icons = theme?.bootEntries ?? []
         guard !icons.isEmpty else {
-            let t = "导入主题包后，这里会显示真实的启动项图标"
+            let t = L("导入主题包后，这里会显示真实的启动项图标")
             (t as NSString).draw(at: NSPoint(x: screen.midX - 145, y: screen.midY - 8),
                                  withAttributes: [
                                     .font: NSFont.systemFont(ofSize: 13),
@@ -225,6 +226,28 @@ final class BootPickerView: NSView {
             (hint as NSString).draw(at: NSPoint(x: screen.midX - s.width / 2,
                                                 y: screen.maxY - 30),
                                     withAttributes: attrs)
+        }
+    }
+
+    /// Bottom-centre power / restart buttons, exactly where OpenCanopy draws
+    /// them when the theme ships ShutDown.icns / Restart.icns. Without this the
+    /// in-app preview looked like a picker that could not be powered off, while
+    /// QEMU (which loads the real theme) showed them.
+    private func drawToolbar(in screen: NSRect) {
+        guard designLayout == nil else { return }   // design screen draws its own
+        let shut = theme?.image("ShutDown.icns")
+        let restart = theme?.image("Restart.icns")
+        let items: [NSImage] = [shut, restart].compactMap { $0 }
+        guard !items.isEmpty else { return }
+
+        let side = min(58, screen.height * 0.105)
+        let gap: CGFloat = side * 0.55
+        let totalW = CGFloat(items.count) * side + CGFloat(items.count - 1) * gap
+        var x = screen.midX - totalW / 2
+        let y = screen.maxY - side - screen.height * 0.06
+        for img in items {
+            DesignRenderer.drawFit(img, in: NSRect(x: x, y: y, width: side, height: side))
+            x += side + gap
         }
     }
 

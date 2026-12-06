@@ -14,6 +14,7 @@ enum AssetCategory: String {
     case wallpaper = "壁纸"
     case ui = "界面元素"
     case icon = "图标"
+    case chime = "开机音效"
 }
 
 /// How a chosen asset should be used inside a theme. The stem is significant:
@@ -26,6 +27,10 @@ enum AssetRole: String, CaseIterable {
     case cursor = "光标"
     case ui = "界面元素"
     case icon = "启动项图标"
+    /// Audio is never written into a theme — it is installed into the
+    /// selected EFI partition instead (see `onSetChime`). Listed here so the
+    /// role popup can label it, and intercepted in `applySelection`.
+    case chime = "开机音效"
 
     var stem: String? {
         switch self {
@@ -55,6 +60,7 @@ enum AssetRole: String, CaseIterable {
             if n.contains("select") || n.contains("selector") { return .selected }
             return .ui
         case .icon: return .icon
+        case .chime: return .chime
         }
     }
 }
@@ -67,6 +73,8 @@ struct AssetItem: Equatable {
     let isCustom: Bool
     let dims: String
     let sizeText: String
+
+    var isAudio: Bool { category == .chime }
 
     static func == (a: AssetItem, b: AssetItem) -> Bool { a.url == b.url }
 }
@@ -96,6 +104,12 @@ enum AssetLibraryStore {
     static let imageExt: Set<String> = [
         "png", "icns", "jpg", "jpeg", "webp", "bmp", "tif", "tiff", "gif", "heic",
     ]
+    /// Boot-chime sources. `prepareBootChimeWAV` normalises every one of these
+    /// to 44.1kHz/16-bit PCM before writing to EFI, so the library can hold
+    /// mp3/m4a/flac as-is without pre-converting on import.
+    static let audioExt: Set<String> = [
+        "wav", "mp3", "aiff", "aif", "m4a", "caf", "flac",
+    ]
 
     /// Wallpaper is checked first, then the exact same keyword set
     /// buildManifest() uses for uiAssets — so a file shown as「界面元素」in the
@@ -103,6 +117,10 @@ enum AssetLibraryStore {
     private static func classify(_ stem: String, hint: String = "") -> AssetCategory {
         let low = stem.lowercased()
         let h = hint.lowercased()
+        if h == "chime" || h == "audio" || h == "音效"
+            || low.contains("chime") || low.contains("音效") {
+            return .chime
+        }
         if low.contains("background") || low.contains("wallpaper") || low.contains("backdrop")
             || low == "bg"
             || h.contains("wallpaper") || h.contains("壁纸") || h.contains("背景") {
@@ -130,15 +148,27 @@ enum AssetLibraryStore {
         return "\(w)×\(h)"
     }
 
+    /// Duration label for an audio file. NSSound can read every format we
+    /// accept (it is what prepareBootChimeWAV's afconvert path uses on macOS),
+    /// so no extra framework is needed. Falls back to "" when unknown.
+    private static func audioDuration(_ url: URL) -> String {
+        guard let s = NSSound(contentsOfFile: url.path, byReference: false),
+              s.duration.isFinite, s.duration > 0 else { return "" }
+        let total = Int(s.duration.rounded())
+        return String(format: "%d:%02d", total / 60, total % 60)
+    }
+
     private static func makeItem(_ url: URL, isCustom: Bool, hint: String) -> AssetItem? {
         let leaf = url.lastPathComponent
-        guard !leaf.hasPrefix("."), !leaf.hasPrefix("._"),
-              imageExt.contains(url.pathExtension.lowercased()) else { return nil }
+        guard !leaf.hasPrefix("."), !leaf.hasPrefix("._") else { return nil }
+        let ext = url.pathExtension.lowercased()
+        let isAudio = audioExt.contains(ext)
+        guard isAudio || imageExt.contains(ext) else { return nil }
         let stem = (leaf as NSString).deletingPathExtension
+        let cat: AssetCategory = isAudio ? .chime : classify(stem, hint: hint)
         return AssetItem(url: url, fileName: leaf, name: stem,
-                         category: classify(stem, hint: hint),
-                         isCustom: isCustom,
-                         dims: dimensionText(url),
+                         category: cat, isCustom: isCustom,
+                         dims: isAudio ? audioDuration(url) : dimensionText(url),
                          sizeText: humanSize(fileSize(url)))
     }
 
@@ -169,6 +199,14 @@ enum AssetLibraryStore {
         addFlat(root?.appendingPathComponent("defaults", isDirectory: true),
                 hint: "ui", custom: false)
 
+        // Built-in default chime: same file the "恢复默认音效" button uses,
+        // exposed here so the library always has at least one boot sound.
+        if let chime = EFIActions.defaultBootChimeURL(),
+           let it = makeItem(chime, isCustom: false, hint: "chime"),
+           seen.insert(chime.standardizedFileURL.path).inserted {
+            out.append(it)
+        }
+
         // User imports: recurse so people can organise Assets/Wallpapers etc.
         try? fm.createDirectory(at: Paths.assets, withIntermediateDirectories: true)
         if let e = fm.enumerator(at: Paths.assets, includingPropertiesForKeys: [.isDirectoryKey],
@@ -184,7 +222,9 @@ enum AssetLibraryStore {
             }
         }
 
-        let order: [AssetCategory: Int] = [.wallpaper: 0, .ui: 1, .icon: 2]
+        let order: [AssetCategory: Int] = [
+            .wallpaper: 0, .ui: 1, .icon: 2, .chime: 3,
+        ]
         return out.sorted { a, b in
             if a.isCustom != b.isCustom { return !a.isCustom }
             let oa = order[a.category] ?? 9, ob = order[b.category] ?? 9
@@ -215,7 +255,8 @@ enum AssetLibraryStore {
             }
         }
         var n = 0
-        for src in candidates where imageExt.contains(src.pathExtension.lowercased()) {
+        let allowed = imageExt.union(audioExt)
+        for src in candidates where allowed.contains(src.pathExtension.lowercased()) {
             let leaf = src.lastPathComponent
             guard !leaf.hasPrefix(".") else { continue }
             var dst = Paths.assets.appendingPathComponent(leaf)
@@ -325,8 +366,73 @@ enum AssetLibraryStore {
         return added
     }
 
+    /// Import boot-chime audio bundled inside a downloaded theme into the
+    /// library, under `Assets/下载主题/<theme>/`. Themes from the store usually
+    /// ship `Resources/Audio/OCEFIAudio_VoiceOver_Boot.wav`; older ones use
+    /// `Sound/`. We scan the whole tree so either layout works, skip anything
+    /// already present by content hash, and keep the filename intact so the
+    /// sound is recognisable in the library grid.
+    ///
+    /// - Returns: number of newly added audio files.
+    @discardableResult
+    static func importThemeSounds(_ theme: Theme) -> Int {
+        let fm = FileManager.default
+        let root = Paths.assets.appendingPathComponent(downloadedThemesFolder,
+                                                       isDirectory: true)
+        // 磁盘目录名固定用中文，不随界面语言变化，否则各语言会读到不同文件夹
+        let sounds = root.appendingPathComponent("开机音效", isDirectory: true)
+        try? fm.createDirectory(at: sounds, withIntermediateDirectories: true)
+
+        // Everything already in the library counts, so re-downloading a theme
+        // (or two themes sharing the same chime) never duplicates a file.
+        var seen: Set<UInt64> = []
+        func collect(_ dir: URL?) {
+            guard let d = dir, fm.fileExists(atPath: d.path) else { return }
+            guard let e = fm.enumerator(at: d, includingPropertiesForKeys: nil,
+                                        options: [.skipsHiddenFiles]) else { return }
+            for case let u as URL in e {
+                var isDir: ObjCBool = false
+                guard fm.fileExists(atPath: u.path, isDirectory: &isDir), !isDir.boolValue,
+                      audioExt.contains(u.pathExtension.lowercased()),
+                      let h = contentHash(u) else { continue }
+                seen.insert(h)
+            }
+        }
+        collect(Paths.assets)
+        if let chime = EFIActions.defaultBootChimeURL() { collect(chime.deletingLastPathComponent()) }
+
+        // Per-theme destination, same sanitising rule as the image importer.
+        let rawName = theme.name.trimmingCharacters(in: .whitespacesAndNewlines)
+        var safe = rawName.isEmpty ? theme.id : rawName
+        for ch in ["/", ":", "\\", "*", "?", "\"", "<", ">", "|"] {
+            safe = safe.replacingOccurrences(of: ch, with: "_")
+        }
+        safe = String(safe.prefix(60))
+        let destDir = sounds.appendingPathComponent(safe, isDirectory: true)
+        try? fm.createDirectory(at: destDir, withIntermediateDirectories: true)
+
+        var added = 0
+        guard let e = fm.enumerator(at: theme.dir, includingPropertiesForKeys: nil,
+                                    options: [.skipsHiddenFiles]) else { return 0 }
+        for case let u as URL in e {
+            var isDir: ObjCBool = false
+            guard fm.fileExists(atPath: u.path, isDirectory: &isDir), !isDir.boolValue else { continue }
+            let leaf = u.lastPathComponent
+            guard audioExt.contains(u.pathExtension.lowercased()),
+                  !leaf.hasPrefix("."), !leaf.hasPrefix("._") else { continue }
+            guard let h = contentHash(u), seen.insert(h).inserted else { continue }
+
+            let dst = destDir.appendingPathComponent(leaf)
+            do {
+                try fm.copyItem(at: u, to: dst)
+                added += 1
+            } catch { /* keep going — one bad file must not abort the import */ }
+        }
+        return added
+    }
+
     static func remove(_ item: AssetItem) throws {
-        guard item.isCustom else { throw AppError.message("内置素材不能删除") }
+        guard item.isCustom else { throw AppError.message(L("内置素材不能删除")) }
         try FileManager.default.removeItem(at: item.url)
     }
 
@@ -512,7 +618,10 @@ private final class AssetGridCell: NSCollectionViewItem {
 
     func configure(_ item: AssetItem, thumb: NSImage?, selected: Bool) {
         guard let c = container else { return }
-        c.img.image = thumb
+        c.img.image = item.isAudio
+            ? NSImage(systemSymbolName: "waveform", accessibilityDescription: L("开机音效"))
+            : thumb
+        c.img.contentTintColor = item.isAudio ? .controlAccentColor : nil
         c.nameF.stringValue = item.name
         c.kindF.stringValue = item.category.rawValue +
             (item.dims.isEmpty ? "" : " · " + item.dims)
@@ -528,10 +637,12 @@ final class AssetLibraryRootView: NSView {
     override var isFlipped: Bool { true }
     /// Browse mode only needs one bottom button ("关闭").
     var singleButton = false
+    /// Browse/replace modes hide the role popup (no target role to choose).
+    var roleControlsHidden = false
 
     let searchField = UI.field("搜索素材名称…")
     let categoryCtrl = NSSegmentedControl(
-        labels: ["全部", "壁纸", "界面元素", "图标", "自定义"],
+        labels: [L("全部"), L("壁纸"), L("界面元素"), L("图标"), L("开机音效"), L("自定义")],
         trackingMode: .selectOne, target: nil, action: nil)
     let importBtn = UI.button("＋ 导入素材…", height: 26)
     let folderBtn = UI.button("打开素材文件夹", height: 26)
@@ -551,6 +662,12 @@ final class AssetLibraryRootView: NSView {
     let roleTitle = UI.label("写入主题时用作", size: 10.5, color: .secondaryLabelColor)
     let rolePopup = NSPopUpButton()
     let roleNote = UI.label("", size: 10, color: .secondaryLabelColor)
+    /// Audio-only controls. Hidden for wallpaper/icon assets; occupy the same
+    /// detail slots as the role popup + note so the panel height never changes.
+    let audioTitle = UI.label("开机音效", size: 10.5, color: .secondaryLabelColor)
+    let previewAudioBtn = UI.button("▶ 试听", height: 26)
+    let setChimeBtn = UI.button("设为开机音效", height: 28, accent: true)
+    let audioNote = UI.label("", size: 10, color: .secondaryLabelColor)
 
     let bottomLine = UI.hLine()
     let statusF = UI.label("", size: 10.5, color: .secondaryLabelColor)
@@ -599,8 +716,17 @@ final class AssetLibraryRootView: NSView {
         categoryCtrl.selectedSegment = 0
         categoryCtrl.segmentStyle = .texturedRounded
         detailBox.addSubview(detailContent)
+        audioNote.lineBreakMode = .byWordWrapping
+        audioNote.maximumNumberOfLines = 4
+        audioNote.stringValue = """
+        试听不会改动系统。设为开机音效会写入当前选中的 EFI 分区，\
+        自动转换为 44.1kHz / 16-bit PCM WAV，开启 AudioSupport / PlayChime，\
+        并在写入前备份，可在主窗口备份列表恢复。
+        """
         for v in [previewImage, previewEmpty, detailName, detailInfo,
-                  roleTitle, rolePopup, roleNote, removeBtn] as [NSView] {
+                  roleTitle, rolePopup, roleNote,
+                  audioTitle, previewAudioBtn, setChimeBtn, audioNote,
+                  removeBtn] as [NSView] {
             detailContent.addSubview(v)
         }
 
@@ -645,6 +771,13 @@ final class AssetLibraryRootView: NSView {
         roleTitle.frame = NSRect(x: dp, y: dp + 230, width: iw, height: 15)
         rolePopup.frame = NSRect(x: dp, y: dp + 248, width: iw, height: 26)
         roleNote.frame = NSRect(x: dp, y: dp + 282, width: iw, height: 58)
+        // Audio controls share the role area so the panel height is constant.
+        let audioRowW = (iw - 8) / 2
+        audioTitle.frame = NSRect(x: dp, y: dp + 230, width: iw, height: 15)
+        previewAudioBtn.frame = NSRect(x: dp, y: dp + 248, width: audioRowW, height: 26)
+        setChimeBtn.frame = NSRect(x: dp + audioRowW + 8, y: dp + 248,
+                                   width: audioRowW, height: 26)
+        audioNote.frame = NSRect(x: dp, y: dp + 282, width: iw, height: 58)
         removeBtn.frame = NSRect(x: dp, y: dp + 348, width: iw, height: 26)
 
         bottomLine.frame = NSRect(x: pad, y: bounds.height - 54, width: w, height: 1)
@@ -672,7 +805,12 @@ final class AssetLibraryWindowController: NSWindowController,
 
     private var mode: AssetLibraryMode = .browse
     var onChoose: ((AssetItem, AssetRole) -> Void)?
+    /// Called when the user picks a sound in browse mode. The main window owns
+    /// the selected EFI partition and the confirmation/write flow, so the
+    /// library only hands back the file URL.
+    var onSetChime: ((AssetItem) -> Void)?
     var onClose: (() -> Void)?
+    private var previewSound: NSSound?
 
     // MARK: EmbeddablePanel
     var onDismissRequest: (() -> Void)?
@@ -703,7 +841,7 @@ final class AssetLibraryWindowController: NSWindowController,
             contentRect: NSRect(x: 0, y: 0, width: 960, height: 640),
             styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
             backing: .buffered, defer: false)
-        window.title = "素材库 · 图标与壁纸"
+        window.title = L("素材库 · 壁纸 / 图标 / 开机音效")
         window.minSize = NSSize(width: 820, height: 560)
         window.center()
         window.setFrameAutosaveName("OCThemeStudioSwiftAssetLibrary")
@@ -719,20 +857,18 @@ final class AssetLibraryWindowController: NSWindowController,
         let r = root
         switch mode {
         case .browse:
-            window?.title = "素材库 · 图标与壁纸"
+            window?.title = L("素材库 · 壁纸、图标与开机音效")
             r.singleButton = true
-            r.roleTitle.isHidden = true
-            r.rolePopup.isHidden = true
+            r.roleControlsHidden = true
         case .add:
-            window?.title = "从素材库添加资源"
-            r.applyBtn.title = "添加到主题"
+            window?.title = L("从素材库添加资源")
+            r.applyBtn.title = L("添加到主题")
         case .replace(let rel, _):
             window?.title = "从素材库替换 · \((rel as NSString).lastPathComponent)"
-            r.applyBtn.title = "替换该资源"
-            r.roleTitle.isHidden = true
-            r.rolePopup.isHidden = true
+            r.applyBtn.title = L("替换该资源")
+            r.roleControlsHidden = true
         }
-        r.cancelBtn.title = mode.isPick ? "取消" : "关闭"
+        r.cancelBtn.title = mode.isPick ? L("取消") : L("关闭")
         r.needsLayout = true
 
         for role in AssetRole.allCases {
@@ -747,7 +883,9 @@ final class AssetLibraryWindowController: NSWindowController,
                          (r.folderBtn, #selector(revealAssetsFolder)),
                          (r.removeBtn, #selector(removeCustom)),
                          (r.cancelBtn, #selector(closeWindow)),
-                         (r.applyBtn, #selector(applySelection))] as [(NSButton, Selector)] {
+                         (r.applyBtn, #selector(applySelection)),
+                         (r.previewAudioBtn, #selector(previewAudio)),
+                         (r.setChimeBtn, #selector(setAsChime))] as [(NSButton, Selector)] {
             b.target = self; b.action = sel
         }
         r.categoryCtrl.target = self
@@ -767,13 +905,17 @@ final class AssetLibraryWindowController: NSWindowController,
         let seg = root.categoryCtrl.selectedSegment
         let q = searchText.lowercased()
         filtered = allItems.filter { item in
+            // Audio is installed into EFI, never written into a theme — hide
+            // it when the theme editor opened the library to add/replace art.
+            if mode.isPick && item.isAudio { return false }
             if !q.isEmpty && !item.name.lowercased().contains(q)
                 && !item.fileName.lowercased().contains(q) { return false }
             switch seg {
             case 1: return item.category == .wallpaper
             case 2: return item.category == .ui
             case 3: return item.category == .icon
-            case 4: return item.isCustom
+            case 4: return item.category == .chime
+            case 5: return item.isCustom
             default: return true
             }
         }
@@ -785,7 +927,7 @@ final class AssetLibraryWindowController: NSWindowController,
                                   scrollPosition: .centeredVertically)
         }
         root.statusF.stringValue = "共 \(allItems.count) 项素材 · 当前显示 \(filtered.count) 项" +
-            (mode.isPick ? " · 双击「应用到主题」写入当前主题" : "")
+            (mode.isPick ? " · 选中后「添加到主题」" : " · 音效可试听或设为开机音效")
         updateDetail()
     }
 
@@ -795,23 +937,48 @@ final class AssetLibraryWindowController: NSWindowController,
             r.previewImage.image = nil
             r.previewImage.isHidden = true
             r.previewEmpty.isHidden = false
-            r.previewEmpty.stringValue = "选择一张素材以预览"
-            r.detailName.stringValue = "未选择素材"
+            r.previewEmpty.stringValue = L("选择一张素材以预览")
+            r.detailName.stringValue = L("未选择素材")
             r.detailInfo.stringValue = ""
             r.removeBtn.isEnabled = false
             r.applyBtn.isEnabled = false
+            r.setChimeBtn.isEnabled = false
+            r.previewAudioBtn.isEnabled = false
             return
         }
-        r.previewImage.image = AssetLibraryStore.fullImage(item.url)
-        r.previewImage.isHidden = r.previewImage.image == nil
-        r.previewEmpty.isHidden = r.previewImage.image != nil
+
+        // Switch the detail panel between image and audio layouts.
+        let audio = item.isAudio
+        r.roleTitle.isHidden = audio || r.roleControlsHidden
+        r.rolePopup.isHidden = audio || r.roleControlsHidden
+        r.roleNote.isHidden = audio || r.roleControlsHidden
+        r.audioTitle.isHidden = !audio
+        r.previewAudioBtn.isHidden = !audio
+        r.setChimeBtn.isHidden = !audio
+        r.audioNote.isHidden = !audio
+        r.applyBtn.isHidden = r.singleButton || audio
+
+        if audio {
+            r.previewImage.image = NSImage(systemSymbolName: "waveform",
+                                           accessibilityDescription: L("开机音效"))
+            r.previewImage.contentTintColor = .controlAccentColor
+            r.previewImage.isHidden = false
+            r.previewEmpty.isHidden = true
+            r.setChimeBtn.isEnabled = true
+            r.previewAudioBtn.isEnabled = true
+        } else {
+            r.previewImage.image = AssetLibraryStore.fullImage(item.url)
+            r.previewImage.contentTintColor = nil
+            r.previewImage.isHidden = r.previewImage.image == nil
+            r.previewEmpty.isHidden = r.previewImage.image != nil
+            r.rolePopup.isEnabled = true
+            r.roleNote.stringValue = explainRole(for: item)
+        }
         r.detailName.stringValue = item.name
         r.detailInfo.stringValue = "\(item.category.rawValue) · \(item.isCustom ? "自定义" : "内置")\n" +
             (item.dims.isEmpty ? "" : item.dims + " · ") + item.sizeText + "\n" + item.fileName
         r.removeBtn.isEnabled = item.isCustom
         r.applyBtn.isEnabled = true
-        r.rolePopup.isEnabled = true
-        r.roleNote.stringValue = explainRole(for: item)
     }
 
     private func chosenRole() -> AssetRole {
@@ -849,6 +1016,10 @@ final class AssetLibraryWindowController: NSWindowController,
         let item = filtered[indexPath.item]
         let key = item.url.path
         cell.thumbKey = key
+        if item.isAudio {
+            cell.configure(item, thumb: nil, selected: item == selected)
+            return cell
+        }
         if let cached = AssetThumbCache.shared.image(key) {
             cell.configure(item, thumb: cached, selected: item == selected)
         } else {
@@ -893,7 +1064,7 @@ final class AssetLibraryWindowController: NSWindowController,
 
     @objc private func importAssets() {
         let p = NSOpenPanel()
-        p.message = "选择要加入素材库的图片，可多选文件或整个文件夹"
+        p.message = "选择要加入素材库的图片或开机音效（WAV / MP3 / AIFF / M4A 等），可多选文件或整个文件夹"
         p.canChooseFiles = true
         p.canChooseDirectories = true
         p.allowsMultipleSelection = true
@@ -904,8 +1075,8 @@ final class AssetLibraryWindowController: NSWindowController,
                 AssetThumbCache.shared.removeAll()
                 self.reload(selectURL: nil)
                 self.root.statusF.stringValue = n > 0
-                    ? "已导入 \(n) 张素材到「\(Paths.assets.path)」"
-                    : "没有找到可导入的图片（支持 png / icns / jpg / webp 等）"
+                    ? "已导入 \(n) 项素材到「\(Paths.assets.path)」"
+                    : "没有找到可导入的素材（支持图片 png/icns/jpg/webp 与音效 wav/mp3/aiff/m4a）"
             } catch {
                 NSAlert(error: error).beginSheetModal(for: self.window!, completionHandler: nil)
             }
@@ -915,11 +1086,11 @@ final class AssetLibraryWindowController: NSWindowController,
     @objc private func removeCustom() {
         guard let item = selected, item.isCustom else { return }
         let a = NSAlert()
-        a.messageText = "移出素材库"
+        a.messageText = L("移出素材库")
         a.informativeText = "「\(item.fileName)」将从素材库中移除（只删除应用素材文件夹里的副本，原文件不受影响）。"
         a.alertStyle = .warning
-        a.addButton(withTitle: "移出")
-        a.addButton(withTitle: "取消")
+        a.addButton(withTitle: L("移出"))
+        a.addButton(withTitle: L("取消"))
         a.beginSheetModal(for: window!) { [weak self] resp in
             guard resp == .alertFirstButtonReturn, let self = self else { return }
             do {
@@ -935,15 +1106,52 @@ final class AssetLibraryWindowController: NSWindowController,
 
     @objc private func applySelection() {
         guard mode.isPick else { window?.close(); return }
-        guard let item = selected else { return }
+        guard let item = selected, !item.isAudio else { return }
         let role = chosenRole().resolved(for: item)
         onChoose?(item, role)
         window?.close()
     }
 
+    /// Audition the selected sound locally; never touches EFI.
+    @objc private func previewAudio() {
+        guard let item = selected, item.isAudio else { return }
+        previewSound?.stop()
+        previewSound = nil
+        guard let s = NSSound(contentsOfFile: item.url.path, byReference: false) else {
+            root.statusF.stringValue = "试听失败：\(item.fileName) 不是系统支持的音频格式"
+            return
+        }
+        s.volume = 1.0
+        previewSound = s
+        if s.play() {
+            root.statusF.stringValue = "正在试听：\(item.name)"
+        } else {
+            root.statusF.stringValue = "试听失败：无法播放 \(item.fileName)"
+        }
+    }
+
+    /// Hand the chosen sound back to the main window, which owns the selected
+    /// EFI partition and the confirm/write/backup flow.
+    @objc private func setAsChime() {
+        guard let item = selected, item.isAudio else { return }
+        previewSound?.stop()
+        onSetChime?(item)
+    }
+
     @objc private func closeWindow() { requestDismiss() }
 
-    func windowWillClose(_ notification: Notification) { onClose?() }
+    func windowWillClose(_ notification: Notification) {
+        previewSound?.stop()
+        previewSound = nil
+        onClose?()
+    }
+
+    /// Hook for the build validation harness.
+    func debugSetCategory(_ index: Int) {
+        guard index >= 0, index < root.categoryCtrl.segmentCount else { return }
+        root.categoryCtrl.selectedSegment = index
+        applyFilter(selectURL: nil)
+    }
 
     /// Hook for the build validation harness.
     func debugSelect(_ index: Int) {

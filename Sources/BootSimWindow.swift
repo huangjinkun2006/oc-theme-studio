@@ -60,7 +60,7 @@ private func readHostTheme() -> Theme? {
         let t = dest.appendingPathComponent(src.lastPathComponent)
         if !fm.fileExists(atPath: t.path) { try? fm.copyItem(at: src, to: t) }
     }
-    var mf = buildManifest(dest, name: "本机 EFI 主题", source: "Host EFI · \(p.device)")
+    var mf = buildManifest(dest, name: L("本机 EFI 主题"), source: "Host EFI · \(p.device)")
     mf["fromEfi"] = ["device": p.device, "mountPoint": p.mountPoint,
                      "imported": stamp("yyyy-MM-dd HH:mm")]
     try? jsonWrite(mf, to: dest.appendingPathComponent("manifest.json"))
@@ -154,7 +154,7 @@ final class BootSimView: NSView {
     private let picker = BootPickerView()
     private let hint = UI.label("", size: 12.5, weight: .medium,
                                 color: .white, align: .center)
-    private let autoChk = NSButton(checkboxWithTitle: "下次启动软件时自动模拟", target: nil, action: nil)
+    private let autoChk = NSButton(checkboxWithTitle: L("下次启动软件时自动模拟"), target: nil, action: nil)
     private var progress: CGFloat = 0
     private var progressTimer: Timer?
     private var verboseLines: [String] = []
@@ -171,7 +171,7 @@ final class BootSimView: NSView {
         hint.wantsLayer = true
         hint.layer?.backgroundColor = NSColor(calibratedWhite: 0, alpha: 0.42).cgColor
         hint.layer?.cornerRadius = 7
-        autoChk.title = "下次启动软件时自动模拟"
+        autoChk.title = L("下次启动软件时自动模拟")
         autoChk.font = .systemFont(ofSize: 11)
         autoChk.state = getAutoBootSim() ? .on : .off
         autoChk.target = self
@@ -203,9 +203,9 @@ final class BootSimView: NSView {
         hint.isHidden = (phase == .verbose)
         autoChk.isHidden = (phase != .picker)
         if phase == .bios {
-            hint.stringValue = "正在加载主板固件…（点击或按任意键跳过）"
+            hint.stringValue = L("正在加载主板固件…（点击或按任意键跳过）")
         } else if phase == .picker {
-            hint.stringValue = "← → 选择启动项   ·   Enter 启动   ·   Esc 退出"
+            hint.stringValue = L("← → 选择启动项   ·   Enter 启动   ·   Esc 退出")
         }
         needsDisplay = true
     }
@@ -402,7 +402,7 @@ final class BootSimView: NSView {
             case 36, 76: // Enter / Return
                 let icons = theme?.bootEntries ?? []
                 let label = (icons.indices.contains(picker.selectedIndex)
-                    ? icons[picker.selectedIndex].label : "选中项")
+                    ? icons[picker.selectedIndex].label : L("选中项"))
                 startBoot(label)
             case 123: // Left
                 picker.selectedIndex = max(0, picker.selectedIndex - 1)
@@ -433,7 +433,7 @@ final class BootSimWindowController: NSWindowController {
         win.hasShadow = false
         win.level = .modalPanel
         win.collectionBehavior = [.fullScreenAuxiliary, .canJoinAllSpaces]
-        win.title = "模拟引导启动"
+        win.title = L("模拟引导启动")
         let view = BootSimView(frame: NSRect(origin: .zero, size: screen.size))
         win.contentView = view
         super.init(window: win)

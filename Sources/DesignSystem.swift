@@ -51,26 +51,41 @@ enum Design {
 
     /// Corner radii. Slightly rounder, still restrained and native-looking.
     enum Radius {
-        static let badge: CGFloat = 6
-        static let thumb: CGFloat = 8
-        static let control: CGFloat = 8
-        static let table: CGFloat = 10
-        static let card: CGFloat = 12
-        static let panel: CGFloat = 16
+        static let badge: CGFloat = 8
+        static let thumb: CGFloat = 9
+        static let control: CGFloat = 10
+        static let table: CGFloat = 12
+        static let card: CGFloat = 14
+        static let panel: CGFloat = 18
     }
 
-    /// Semantic colours for native chrome. Dynamic colours follow the system
-    /// appearance; status colours use the system palette for the same reason.
+    /// Semantic colours. Forwarded to the active AppTheme palette so every
+    /// control follows the selected chrome theme (Aero / macOS 26) without
+    /// any caller knowing which one is active. Status colours stay system.
     enum Color {
-        static let text = NSColor.labelColor
-        static let textSecondary = NSColor.secondaryLabelColor
-        static let textTertiary = NSColor.tertiaryLabelColor
-        static let background = NSColor.windowBackgroundColor
-        static let surface = NSColor.controlBackgroundColor
+        private static var p: AppTheme.Palette { AppTheme.shared.palette }
+
+        static var text: NSColor { p.text }
+        static var textSecondary: NSColor { p.textSecondary }
+        static var textTertiary: NSColor { p.textTertiary }
+        static var background: NSColor { p.background }
+        static var surface: NSColor { p.surface }
+        static var glassEdge: NSColor { p.glassEdge }
         static let canvas = NSColor(calibratedWhite: 0.14, alpha: 1)
-        static let separator = NSColor.separatorColor
-        static let accent = NSColor.controlAccentColor
-        static var accentSoft: NSColor { NSColor.controlAccentColor.withAlphaComponent(0.14) }
+        static var separator: NSColor { p.separator }
+        static var accent: NSColor { p.accent }
+        static var accentSoft: NSColor { p.accent.withAlphaComponent(0.14) }
+
+        static var brand: NSColor { p.brand }
+        static var brandDeep: NSColor { p.brand }
+        static var brandSoft: NSColor { p.brand.withAlphaComponent(0.13) }
+
+        static var rail: NSColor { p.rail }
+        static var railIcon: NSColor { p.railIcon }
+        static var railDivider: NSColor { p.railDivider }
+        static var railHover: NSColor { p.railHover }
+        static var railSelected: NSColor { p.railSelected }
+
         static let success = NSColor.systemGreen
         static let warning = NSColor.systemOrange
         static let danger = NSColor.systemRed

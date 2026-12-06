@@ -17,14 +17,14 @@ final class BatchDeleteSheet: NSWindowController, NSSearchFieldDelegate {
         self.onConfirm = onConfirm
         let win = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 680, height: 580),
                            styleMask: [.titled], backing: .buffered, defer: false)
-        win.title = "批量删除主题"
+        win.title = L("批量删除主题")
         win.contentView = view
         super.init(window: win)
 
         view.search.delegate = self
         view.search.target = self
         view.search.action = #selector(searchChanged)
-        view.search.placeholderString = "搜索主题名…"
+        view.search.placeholderString = L("搜索主题名…")
         view.selectAllBtn.target = self
         view.selectAllBtn.action = #selector(markAll)
         view.selectNoneBtn.target = self

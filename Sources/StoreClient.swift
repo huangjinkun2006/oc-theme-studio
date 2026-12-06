@@ -311,7 +311,7 @@ final class StoreClient {
         }
         guard let base = baseURL, let d = theme.download,
               let url = URL(string: d, relativeTo: base) else {
-            completion(.failure(StoreError.message("该主题没有可用的下载地址（离线示例请使用 preset 主题）。")))
+            completion(.failure(StoreError.message(L("该主题没有可用的下载地址（离线示例请使用 preset 主题）。"))))
             return
         }
         var target = url
@@ -326,7 +326,7 @@ final class StoreClient {
                 return
             }
             guard let fileURL = fileURL else {
-                completion(.failure(StoreError.message("下载失败：未返回文件")))
+                completion(.failure(StoreError.message(L("下载失败：未返回文件"))))
                 return
             }
             let safeVer = (version ?? "").unicodeScalars.map { c in
@@ -368,7 +368,7 @@ final class StoreClient {
                        progress: ((Double) -> Void)? = nil,
                        completion: @escaping (Result<StoreTheme, Error>) -> Void) {
         guard let base = baseURL else {
-            completion(.failure(StoreError.message("未配置主题商店服务器地址，无法上传。")))
+            completion(.failure(StoreError.message(L("未配置主题商店服务器地址，无法上传。"))))
             return
         }
         let url = base.appendingPathComponent("api/themes")
@@ -419,8 +419,8 @@ final class StoreClient {
             guard let data = data,
                   let d = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
                   let t = decode(d) else {
-                let raw = data.flatMap { String(data: $0, encoding: .utf8) } ?? "未知错误"
-                completion(.failure(StoreError.message("上传失败：" + raw)))
+                let raw = data.flatMap { String(data: $0, encoding: .utf8) } ?? L("未知错误")
+                completion(.failure(StoreError.message(L("上传失败：") + raw)))
                 return
             }
             progress?(1)
@@ -547,7 +547,7 @@ extension StoreClient {
                                     body: [String: Any]? = nil, authorized: Bool = false,
                                     completion: @escaping (Result<[String: Any], Error>) -> Void) {
         guard let base = baseURL else {
-            completion(.failure(StoreError.message("未配置主题商店服务器地址")))
+            completion(.failure(StoreError.message(L("未配置主题商店服务器地址"))))
             return
         }
         var req = URLRequest(url: base.appendingPathComponent(path))
@@ -605,7 +605,7 @@ extension StoreClient {
 
     static func session(completion: @escaping (Result<StoreUser, Error>) -> Void) {
         guard !userToken.isEmpty else {
-            completion(.failure(StoreError.message("尚未登录")))
+            completion(.failure(StoreError.message(L("尚未登录"))))
             return
         }
         requestJSON("api/users/session", method: "GET", authorized: true) { r in
@@ -614,7 +614,7 @@ extension StoreClient {
                 let u = decodeUser(d)
                 if u.valid == true { currentUser = u; completion(.success(u)) }
                 else { userToken = ""; currentUser = nil
-                    completion(.failure(StoreError.message("登录已过期，请重新登录"))) }
+                    completion(.failure(StoreError.message(L("登录已过期，请重新登录")))) }
             case .failure(let e): completion(.failure(e))
             }
         }
@@ -649,7 +649,7 @@ extension StoreClient {
                              completion: @escaping (Result<StoreUser, Error>) -> Void) {
         guard let base = baseURL, !userToken.isEmpty,
               let data = try? Data(contentsOf: fileURL) else {
-            completion(.failure(StoreError.message("头像文件不可读或未登录")))
+            completion(.failure(StoreError.message(L("头像文件不可读或未登录"))))
             return
         }
         let ext = fileURL.pathExtension.lowercased()
@@ -688,7 +688,7 @@ extension StoreClient {
                               completion: @escaping (Result<StoreTheme, Error>) -> Void) {
         guard let base = baseURL, !userToken.isEmpty,
               let data = try? Data(contentsOf: fileURL) else {
-            completion(.failure(StoreError.message("版本包不可读或未登录")))
+            completion(.failure(StoreError.message(L("版本包不可读或未登录"))))
             return
         }
         var req = URLRequest(url: base.appendingPathComponent("api/themes/\(tid)/versions"))
