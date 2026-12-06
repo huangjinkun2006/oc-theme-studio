@@ -1647,6 +1647,47 @@ enum EFIActions {
 
     /// Enable or disable the OpenCore boot chime. `AudioSupport` is the master
     /// switch (OpenCore never plays when false); `PlayChime` selects the policy.
+    /// Save an edited config.plist through the same staged + backed-up writer
+    /// used by theme apply and boot-chime changes, so "Backups / Restore" can
+    /// put the previous config back exactly.
+    static func saveConfig(_ plist: [String: Any], device dev: String,
+                           mount: String) -> ActionResult {
+        do {
+            let mp = try verify(device: dev, mount: mount)
+            let oc = URL(fileURLWithPath: mp).appendingPathComponent("EFI/OC", isDirectory: true)
+            guard efiIsDir(oc) else { return .fail(L("未找到 EFI/OC 目录")) }
+            let cfg = oc.appendingPathComponent("config.plist")
+            guard efiIsFile(cfg) else { return .fail(L("未找到 config.plist")) }
+
+            // Serialise first: an unrepresentable value must fail before any
+            // backup or write is attempted.
+            let data = try PropertyListSerialization.data(fromPropertyList: plist,
+                                                          format: .xml, options: 0)
+            let backup = try makeBackup(oc: oc, device: dev, mount: mp,
+                                        theme: L("config 编辑前快照"),
+                                        suffix: "config-edit")
+            Paths.ensure()
+            let tmp = Paths.scratch.appendingPathComponent(
+                "config-edit-\(UUID().uuidString).plist")
+            try data.write(to: tmp)
+            let tx = transactionalWriteLines(oc: oc, mount: mp,
+                                              baseResources: nil, overlay: nil,
+                                              config: tmp, replaceResources: false)
+            let done = runEFIWrite(tx.lines, mount: mp)
+            try? fm.removeItem(at: tmp)
+            guard done.ok else {
+                return ActionResult(ok: false, message: done.message, backupId: backup.id)
+            }
+            return ActionResult(ok: true,
+                                message: L("config.plist 已写入并自动备份") + "\n"
+                                    + LT("备份编号：{0}", "\(backup.id)"),
+                                backupId: backup.id,
+                                inspect: try? EFIInspect.inspect(mount: mp))
+        } catch {
+            return .fail(error.localizedDescription)
+        }
+    }
+
     /// Per OpenCore Configuration.tex the valid values are Auto / Enabled /
     /// Disabled — note "Enabled", not "Enable" (an older app typo OpenCore
     /// silently ignored, falling back to Auto). We keep the existing

@@ -72,6 +72,8 @@ final class SidebarView: NSView {
     /// Launches the OCAuxiliaryTools copy bundled in Contents/Resources.
     let ocatBtn = SidebarButton(symbol: "wrench.and.screwdriver", title: "OCAT",
                                 tooltip: L("打开内置 OCAuxiliaryTools（config.plist 编辑）"))
+    let configBtn = SidebarButton(symbol: "doc.badge.gearshape", title: LS("配置"),
+                                  tooltip: L("编辑 EFI/OC/config.plist"))
     let batchDelBtn = SidebarButton(symbol: "trash", title: LS("批量删除"),
                                     tooltip: L("勾选后一次移除多套主题"))
     /// Language entry. The badge shows the active language so the current
@@ -85,7 +87,7 @@ final class SidebarView: NSView {
 
     override init(frame frameRect: NSRect) {
         buttons = [assetsBtn, bootSimBtn, storeBtn, aiBtn, rotationBtn, appearanceBtn,
-                   ocatBtn, languageBtn, batchDelBtn, helpBtn]
+                   configBtn, ocatBtn, languageBtn, batchDelBtn, helpBtn]
         super.init(frame: frameRect)
         wantsLayer = true
         layer?.backgroundColor = Design.Color.rail.cgColor
@@ -831,6 +833,7 @@ final class MainWindowController: NSWindowController, NSTableViewDataSource,
                          (s.rotationBtn, #selector(openRotationSettings)),
                          (s.appearanceBtn, #selector(chooseAppearance)),
                          (s.ocatBtn, #selector(openOCAT)),
+                         (s.configBtn, #selector(openConfigEditor)),
                          (s.languageBtn, #selector(chooseLanguage)),
                          (s.batchDelBtn, #selector(openBatchDelete)),
                          (s.helpBtn, #selector(showHelp))] as [(NSControl, Selector)] {
@@ -1740,10 +1743,23 @@ final class MainWindowController: NSWindowController, NSTableViewDataSource,
         embedPanel("qemu", title: L("真实 QEMU 引导"), controller: b)
     }
 
+    // MARK: - config.plist 编辑器（原生内嵌）
+
+    @objc private func openConfigEditor() {
+        if embeddedId == "config" { closeEmbeddedPanel(); return }
+        let c = configEditor ?? ConfigEditorController()
+        configEditor = c
+        c.editorView.partitionProvider = { [weak self] in self?.selectedPartition }
+        embedPanel("config", title: L("config.plist 编辑器"), controller: c)
+        c.editorView.load()
+    }
+
     // MARK: - 内嵌功能面板
 
     /// 当前内嵌显示的面板 id（nil = 三栏主界面）。
     private var embeddedId: String?
+    /// 持久持有 config 编辑器，避免内嵌视图切换时被释放。
+    private var configEditor: ConfigEditorController?
 
     /// 把功能面板的内容视图搬进主窗口显示。再点同一个入口 = 收起回主界面。
     private func embedPanel(_ id: String, title: String,
