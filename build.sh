@@ -48,6 +48,14 @@ if [ -d "$HERE/Store" ]; then
   cp -R "$HERE/Store" "$APP/Contents/Resources/Store"
 fi
 
+# ocvalidate 1.0.8 (universal) from the QEMU toolkit. OCAT's bundled copy is
+# pinned to 0.8.8, which reports false errors on current configs.
+if [ -x "$ROOT/qemu-fa506iv/debug/extracted/Utilities/ocvalidate/ocvalidate" ]; then
+  mkdir -p "$APP/Contents/Resources/OCTools"
+  cp "$ROOT/qemu-fa506iv/debug/extracted/Utilities/ocvalidate/ocvalidate" \
+    "$APP/Contents/Resources/OCTools/ocvalidate"
+fi
+
 # Bundled OCAuxiliaryTools (MIT, see Vendor/OCAuxiliaryTools-LICENSE.txt).
 # The sidebar button launches this copy, falling back to /Applications.
 if [ -d "$HERE/Vendor/OCAuxiliaryTools.app" ]; then

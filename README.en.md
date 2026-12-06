@@ -16,6 +16,7 @@ A native macOS OpenCore theme editor written in Swift / AppKit. No third-party d
 - **Theme store** — browse, filter, download and upload by *full theme / icons / backgrounds / fonts / EFI profile*, with automatic fallback to bundled offline samples
 - **Multi-language UI** — Simplified Chinese / English / 日本語 / 한국어, either following the system language or set manually (sidebar "Language" or Tools → Language)
 - **Bundled OCAT** — OCAuxiliaryTools (MIT) ships with the app; the sidebar OCAT button launches it for config.plist editing and OpenCore updates
+- **OCAT toolset** — validate with ocvalidate, generate a full EFI folder from the config, apply Intel/AMD quirk presets and base configs, plus ASCII ↔ HEX and Vault password hash/salt tools
 - **config.plist editor** — the sidebar Config entry opens a native editor right inside the main window: browse and search every setting, edit values, and write back with an automatic backup
 
 ## Languages
@@ -112,6 +113,7 @@ Entry points: "✨ One-click AI Theme" on the left of the theme library, or Tool
 
 ## Version history
 
+- **2.9.10.4** — wired OCAT's high-value tools into the native editor: ocvalidate 1.0.8 checks, one-click EFI folder generation, Intel/AMD quirk presets and base configs, ASCII ↔ HEX conversion and Vault password hash/salt generation.
 - **2.9.10.3** — added a native, embedded config.plist editor (sidebar Config). Browse and search every setting by key path; edit strings, integers, booleans and string arrays. Saving reuses the existing staged writer with an automatic backup.
 - **2.9.10.2** — OCAuxiliaryTools is now bundled whole in `.app/Contents/Resources/`, with a sidebar OCAT button (falls back to `/Applications` if the bundled copy is missing). OCAT is MIT-licensed and its licence text ships with the app.
 - **2.9.10.1** — the UI now ships in Simplified Chinese / English / 日本語 / 한국어. A "Language" entry in the sidebar follows the system or takes an explicit choice, rebuilds the main window and persists to `state.json`. Chinese source text is the translation key and missing entries fall back to Chinese; `LF()` supports templates with numbers and arguments (e.g. "已加入 %d 个启动项") reordered per language. The web store and this README are available in all four languages too.

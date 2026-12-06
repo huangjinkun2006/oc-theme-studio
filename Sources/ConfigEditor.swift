@@ -1,4 +1,5 @@
 import AppKit
+import UniformTypeIdentifiers
 
 // MARK: - Native, embedded config.plist editor
 //
@@ -9,6 +10,12 @@ import AppKit
 /// Top-down coordinate system, matching the rest of the embedded panels.
 private final class FlippedCard: NSView {
     override var isFlipped: Bool { true }
+}
+
+private struct QuirkPreset {
+    let title: String
+    let section: String
+    let keys: [String]
 }
 
 private enum ConfigValueKind {
@@ -87,6 +94,10 @@ final class ConfigEditorView: NSView, NSTableViewDataSource, NSTableViewDelegate
     private let valueF = NSTextField()
     private let applyBtn = UI.button(L("应用修改"), height: 26)
     private let reloadBtn = UI.button(L("重新读取"), height: 26)
+    private let validateBtn = UI.button(L("校验配置"), height: 26)
+    private let generateBtn = UI.button(L("生成 EFI 文件夹"), height: 26)
+    private let presetBtn = UI.button(L("预设"), height: 26)
+    private let toolsBtn = UI.button(L("工具"), height: 26)
     private let saveBtn = UI.primaryButton(L("保存到 EFI"), height: 30)
     private let statusF = NSTextField(labelWithString: "")
 
@@ -120,7 +131,8 @@ final class ConfigEditorView: NSView, NSTableViewDataSource, NSTableViewDelegate
         boolPopup.font = NSFont.systemFont(ofSize: 12)
 
         for v in [titleF, subtitleF, searchF, tableScroll, editorCard,
-                  reloadBtn, saveBtn, statusF] as [NSView] { addSubview(v) }
+                  reloadBtn, validateBtn, generateBtn, presetBtn, toolsBtn,
+                  saveBtn, statusF] as [NSView] { addSubview(v) }
         for v in [editorTitle, editorHint, valueF, boolPopup, applyBtn] as [NSView] {
             editorCard.addSubview(v)
         }
@@ -148,6 +160,14 @@ final class ConfigEditorView: NSView, NSTableViewDataSource, NSTableViewDelegate
 
         reloadBtn.target = self
         reloadBtn.action = #selector(reloadConfig)
+        validateBtn.target = self
+        validateBtn.action = #selector(validateConfig)
+        generateBtn.target = self
+        generateBtn.action = #selector(generateEFI)
+        presetBtn.target = self
+        presetBtn.action = #selector(showPresets(_:))
+        toolsBtn.target = self
+        toolsBtn.action = #selector(showTools(_:))
         saveBtn.target = self
         saveBtn.action = #selector(saveConfig)
         applyBtn.target = self
@@ -164,7 +184,14 @@ final class ConfigEditorView: NSView, NSTableViewDataSource, NSTableViewDelegate
         let pad: CGFloat = 20
         titleF.frame = NSRect(x: pad, y: 14, width: w - 2 * pad, height: 22)
         subtitleF.frame = NSRect(x: pad, y: 38, width: w - 2 * pad, height: 30)
-        searchF.frame = NSRect(x: pad, y: 74, width: min(320, w - 2 * pad), height: 24)
+        let searchW = min(260, max(140, (w - 2 * pad) * 0.2))
+        searchF.frame = NSRect(x: pad, y: 74, width: searchW, height: 24)
+        var bx = pad + searchW + 12
+        for b in [validateBtn, generateBtn, presetBtn, toolsBtn] as [NSButton] {
+            let bw: CGFloat = b === generateBtn ? 116 : (b === validateBtn ? 88 : 62)
+            b.frame = NSRect(x: bx, y: 74, width: bw, height: 24)
+            bx += bw + 8
+        }
 
         let contentY: CGFloat = 108
         let bottomH: CGFloat = 74
@@ -356,6 +383,268 @@ final class ConfigEditorView: NSView, NSTableViewDataSource, NSTableViewDelegate
             node = next
         }
         node[last] = value
+    }
+
+    // MARK: - OCAT toolchain helpers
+
+    /// OCAT ships its database (validator-adjacent assets, templates, presets)
+    /// inside Resources because the whole .app is bundled into this app.
+    private var ocatDatabase: URL? {
+        Bundle.main.resourceURL?
+            .appendingPathComponent("OCAuxiliaryTools.app/Contents/MacOS/Database",
+                                    isDirectory: true)
+    }
+
+    private func runTool(_ url: URL, args: [String], stdin: String? = nil) -> String {
+        let task = Process()
+        task.executableURL = url
+        task.arguments = args
+        let pipe = Pipe()
+        task.standardOutput = pipe
+        task.standardError = pipe
+        if let input = stdin {
+            let inp = Pipe()
+            task.standardInput = inp
+            inp.fileHandleForWriting.write(Data(input.utf8))
+            try? inp.fileHandleForWriting.close()
+        }
+        do {
+            try task.run()
+            task.waitUntilExit()
+        } catch {
+            return error.localizedDescription
+        }
+        return String(data: pipe.fileHandleForReading.readDataToEndOfFile(),
+                      encoding: .utf8) ?? ""
+    }
+
+    private func showResult(_ title: String, _ text: String) {
+        let a = NSAlert()
+        a.messageText = title
+        a.informativeText = String(text.prefix(6000))
+        a.addButton(withTitle: L("知道了"))
+        a.runModal()
+    }
+
+    // MARK: - OC Validate
+
+    @objc private func validateConfig() {
+        guard !plist.isEmpty else { alert(L("尚未读取配置")); return }
+        guard let exe = Bundle.main.resourceURL?
+                .appendingPathComponent("OCTools/ocvalidate"),
+              FileManager.default.isExecutableFile(atPath: exe.path) else {
+            alert(L("未找到 ocvalidate")); return
+        }
+        let tmp = FileManager.default.temporaryDirectory
+            .appendingPathComponent("octheme-validate-\(UUID().uuidString).plist")
+        do {
+            let data = try PropertyListSerialization.data(fromPropertyList: plist,
+                                                          format: .xml, options: 0)
+            try data.write(to: tmp)
+            defer { try? FileManager.default.removeItem(at: tmp) }
+            let out = runTool(exe, args: [tmp.path])
+            let lines = out.split(separator: "\n").map(String.init)
+                .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+                .filter { !$0.isEmpty }
+            let issues = lines.filter { $0.hasPrefix("OCS:") || $0.hasPrefix("OCV:") }
+            if issues.isEmpty {
+                showResult(L("校验通过"), lines.last ?? L("ocvalidate 未报告问题"))
+            } else {
+                showResult(LF("发现 %d 个问题", issues.count),
+                           issues.joined(separator: "\n"))
+            }
+        } catch {
+            alert(error.localizedDescription)
+        }
+    }
+
+    // MARK: - Generate EFI folder
+
+    @objc private func generateEFI() {
+        guard !plist.isEmpty else { alert(L("尚未读取配置")); return }
+        guard let db = ocatDatabase,
+              FileManager.default.fileExists(atPath: db.appendingPathComponent("EFI").path) else {
+            alert(L("未找到 EFI 模板")); return
+        }
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.canCreateDirectories = true
+        panel.prompt = L("选择保存位置")
+        panel.message = L("会在所选位置创建 EFI 文件夹并写入当前 config.plist")
+        panel.directoryURL = FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent("Desktop")
+        guard panel.runModal() == .OK, let parent = panel.url else { return }
+        var dest = parent.appendingPathComponent("EFI", isDirectory: true)
+        if FileManager.default.fileExists(atPath: dest.path) {
+            dest = parent.appendingPathComponent(
+                "EFI-\(Int(Date().timeIntervalSince1970))", isDirectory: true)
+        }
+        do {
+            try FileManager.default.copyItem(at: db.appendingPathComponent("EFI"), to: dest)
+            let data = try PropertyListSerialization.data(fromPropertyList: plist,
+                                                          format: .xml, options: 0)
+            try data.write(to: dest.appendingPathComponent("OC/config.plist"))
+            showResult(L("已生成 EFI 文件夹"), dest.path)
+        } catch {
+            alert(error.localizedDescription)
+        }
+    }
+
+    // MARK: - Presets
+
+    private func loadQuirkPresets() -> [QuirkPreset] {
+        guard let db = ocatDatabase else { return [] }
+        var out: [QuirkPreset] = []
+        let files: [(String, String, String)] = [
+            ("Kernel-Quirks.txt", L("内核 Quirks 推荐"), "Kernel"),
+            ("Booter-Quirks.txt", L("引导 Quirks 推荐"), "Booter"),
+            ("ACPI-Quirks.txt", L("ACPI Quirks 推荐"), "ACPI"),
+            ("UEFI-Quirks.txt", L("UEFI Quirks 推荐"), "UEFI"),
+        ]
+        for (file, label, section) in files {
+            let url = db.appendingPathComponent("preset/\(file)")
+            guard let text = try? String(contentsOf: url, encoding: .utf8) else { continue }
+            var cpu = ""
+            for raw in text.split(separator: "\n") {
+                let line = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+                if line.hasPrefix("CPU:") {
+                    cpu = String(line.dropFirst(4)).trimmingCharacters(in: .whitespacesAndNewlines)
+                } else if line.hasPrefix(section + ":") {
+                    let keys = line.dropFirst(section.count + 1)
+                        .split(whereSeparator: { $0 == " " || $0 == "\t" })
+                        .map(String.init).filter { !$0.isEmpty }
+                    guard !keys.isEmpty else { continue }
+                    out.append(QuirkPreset(title: "\(cpu.isEmpty ? label : cpu) · \(label)",
+                                           section: section, keys: keys))
+                }
+            }
+        }
+        return out
+    }
+
+    @objc private func showPresets(_ sender: NSButton) {
+        let menu = NSMenu()
+        let baseItem = NSMenuItem(title: L("载入基础配置…"),
+                                  action: #selector(loadBaseConfig), keyEquivalent: "")
+        baseItem.target = self
+        menu.addItem(baseItem)
+        menu.addItem(NSMenuItem.separator())
+        for p in loadQuirkPresets().prefix(40) {
+            let item = NSMenuItem(title: p.title,
+                                  action: #selector(applyQuirkPreset(_:)), keyEquivalent: "")
+            item.target = self
+            item.representedObject = p
+            menu.addItem(item)
+        }
+        guard let w = window else { return }
+        menu.popUp(positioning: nil, at: NSPoint(x: 0, y: sender.bounds.height + 4),
+                   in: sender)
+        _ = w
+    }
+
+    @objc private func loadBaseConfig() {
+        guard let dir = ocatDatabase?.appendingPathComponent("BaseConfigs", isDirectory: true) else {
+            alert(L("未找到基础配置库")); return
+        }
+        let panel = NSOpenPanel()
+        if let t = UTType(filenameExtension: "plist") { panel.allowedContentTypes = [t] }
+        panel.allowsMultipleSelection = false
+        panel.directoryURL = dir
+        panel.message = L("选择一个基础配置，载入后仍需点「保存到 EFI」才会写入")
+        guard panel.runModal() == .OK, let url = panel.url,
+              let data = try? Data(contentsOf: url),
+              let obj = try? PropertyListSerialization.propertyList(
+                  from: data, options: [.mutableContainers], format: nil),
+              let root = obj as? [String: Any] else { return }
+        plist = root
+        rows = []
+        flatten(root as NSDictionary, prefix: "")
+        rows.sort { $0.path.localizedCompare($1.path) == .orderedAscending }
+        table.reloadData()
+        refreshEditor()
+        setStatus(LT("已载入基础配置：{0}", url.lastPathComponent))
+    }
+
+    @objc private func applyQuirkPreset(_ item: NSMenuItem) {
+        guard let p = item.representedObject as? QuirkPreset else { return }
+        guard let root = plist as? NSMutableDictionary else { return }
+        let section = (root[p.section] as? NSMutableDictionary) ?? NSMutableDictionary()
+        root[p.section] = section
+        let quirks = (section["Quirks"] as? NSMutableDictionary) ?? NSMutableDictionary()
+        section["Quirks"] = quirks
+        for key in p.keys { quirks[key] = true }
+        for row in rows where row.path.hasPrefix(p.section + ".Quirks.") {
+            let leaf = String(row.path.dropFirst((p.section + ".Quirks.").count))
+            if p.keys.contains(leaf) {
+                row.value = true
+                row.edited = true
+            }
+        }
+        table.reloadData()
+        setStatus(LT("已应用预设：{0}（尚未保存）", p.title))
+    }
+
+    // MARK: - Small tools (ASCII/HEX, Vault password)
+
+    @objc private func showTools(_ sender: NSButton) {
+        let menu = NSMenu()
+        let hex = NSMenuItem(title: L("ASCII ↔ HEX 转换"),
+                             action: #selector(hexTool), keyEquivalent: "")
+        hex.target = self
+        let pw = NSMenuItem(title: L("生成 Vault 密码哈希"),
+                            action: #selector(passwordTool), keyEquivalent: "")
+        pw.target = self
+        menu.addItem(hex); menu.addItem(pw)
+        menu.popUp(positioning: nil, at: NSPoint(x: 0, y: sender.bounds.height + 4),
+                   in: sender)
+    }
+
+    private func inputAlert(_ title: String, prompt: String,
+                            secure: Bool = false) -> (NSAlert, NSTextField) {
+        let a = NSAlert()
+        a.messageText = title
+        a.informativeText = prompt
+        let frame = NSRect(x: 0, y: 0, width: 360, height: 24)
+        let f: NSTextField = secure ? NSSecureTextField(frame: frame) : NSTextField(frame: frame)
+        f.bezelStyle = .roundedBezel
+        a.accessoryView = f
+        a.addButton(withTitle: L("确定"))
+        a.addButton(withTitle: L("取消"))
+        return (a, f)
+    }
+
+    @objc private func hexTool() {
+        let (a, f) = inputAlert(L("ASCII ↔ HEX 转换"),
+                                prompt: L("输入文本或十六进制串，再选转换方向"))
+        guard a.runModal() == .alertFirstButtonReturn else { return }
+        let s = f.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !s.isEmpty else { return }
+        if s.allSatisfy({ $0.isHexDigit }) && s.count % 2 == 0 {
+            var bytes = [UInt8]()
+            var i = s.startIndex
+            while i < s.endIndex {
+                let j = s.index(i, offsetBy: 2)
+                bytes.append(UInt8(String(s[i..<j]), radix: 16) ?? 0)
+                i = j
+            }
+            showResult(L("ASCII"), String(decoding: bytes, as: UTF8.self))
+        } else {
+            showResult(L("HEX"), Data(s.utf8).map { String(format: "%02X", $0) }.joined())
+        }
+    }
+
+    @objc private func passwordTool() {
+        guard let exe = ocatDatabase?.appendingPathComponent("mac/ocpasswordgen"),
+              FileManager.default.isExecutableFile(atPath: exe.path) else {
+            alert(L("未找到 ocpasswordgen")); return
+        }
+        let (a, f) = inputAlert(L("生成 Vault 密码哈希"),
+                                prompt: L("输入密码，生成 OpenCore Vault 用的 PasswordHash / PasswordSalt"),
+                                secure: true)
+        guard a.runModal() == .alertFirstButtonReturn else { return }
+        let out = runTool(exe, args: [], stdin: f.stringValue + "\n")
+        showResult(L("生成结果"), out)
     }
 
     // MARK: - Save
