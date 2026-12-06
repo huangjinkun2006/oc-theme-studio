@@ -1072,5 +1072,10 @@ add("森林", "Forest", "森", "숲")
 add("落日", "Sunset", "夕日", "노을")
 add("樱花", "Sakura", "桜", "벚꽃")
 
+add("打开内置 OCAuxiliaryTools（config.plist 编辑）", "Open bundled OCAuxiliaryTools (config.plist editor)", "内蔵の OCAuxiliaryTools を開く（config.plist 編集）", "내장 OCAuxiliaryTools 열기(config.plist 편집)")
+add("未找到 OCAT", "OCAT not found", "OCAT が見つかりません", "OCAT를 찾을 수 없습니다")
+add("应用内未内置 OCAuxiliaryTools，本机 /Applications 下也没有找到。", "OCAuxiliaryTools is not bundled in this build, and no copy was found in /Applications.", "このビルドに OCAuxiliaryTools が内蔵されておらず、/Applications にも見つかりませんでした。", "이 빌드에 OCAuxiliaryTools가 포함되지 않았고 /Applications에서도 찾을 수 없습니다.")
+add("打开 OCAT 失败", "Failed to open OCAT", "OCAT を開けませんでした", "OCAT를 열지 못했습니다")
+
 if __name__ == "__main__":
     main()

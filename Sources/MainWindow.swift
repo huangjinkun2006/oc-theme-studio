@@ -69,6 +69,9 @@ final class SidebarView: NSView {
                                     tooltip: L("开机主题轮放（可选）"))
     let appearanceBtn = SidebarButton(symbol: "paintbrush", title: LS("外观主题"),
                                       tooltip: L("切换软件外观：Frutiger Aero / macOS 26"))
+    /// Launches the OCAuxiliaryTools copy bundled in Contents/Resources.
+    let ocatBtn = SidebarButton(symbol: "wrench.and.screwdriver", title: "OCAT",
+                                tooltip: L("打开内置 OCAuxiliaryTools（config.plist 编辑）"))
     let batchDelBtn = SidebarButton(symbol: "trash", title: LS("批量删除"),
                                     tooltip: L("勾选后一次移除多套主题"))
     /// Language entry. The badge shows the active language so the current
@@ -82,7 +85,7 @@ final class SidebarView: NSView {
 
     override init(frame frameRect: NSRect) {
         buttons = [assetsBtn, bootSimBtn, storeBtn, aiBtn, rotationBtn, appearanceBtn,
-                   languageBtn, batchDelBtn, helpBtn]
+                   ocatBtn, languageBtn, batchDelBtn, helpBtn]
         super.init(frame: frameRect)
         wantsLayer = true
         layer?.backgroundColor = Design.Color.rail.cgColor
@@ -827,6 +830,7 @@ final class MainWindowController: NSWindowController, NSTableViewDataSource,
                          (s.aiBtn, #selector(openAIThemeGenerator)),
                          (s.rotationBtn, #selector(openRotationSettings)),
                          (s.appearanceBtn, #selector(chooseAppearance)),
+                         (s.ocatBtn, #selector(openOCAT)),
                          (s.languageBtn, #selector(chooseLanguage)),
                          (s.batchDelBtn, #selector(openBatchDelete)),
                          (s.helpBtn, #selector(showHelp))] as [(NSControl, Selector)] {
@@ -1524,6 +1528,40 @@ final class MainWindowController: NSWindowController, NSTableViewDataSource,
             guard kind != AppTheme.shared.current else { return }
             AppTheme.shared.set(kind)
             AppDelegate.shared?.rebuildMainWindowForThemePublic()
+        }
+    }
+
+    // MARK: - Bundled OCAuxiliaryTools
+
+    /// Launch the OCAT copy shipped inside Contents/Resources. If a custom
+    /// build omitted it, fall back to the copy in /Applications.
+    @objc private func openOCAT() {
+        let fm = FileManager.default
+        var candidates: [URL] = []
+        if let resources = Bundle.main.resourceURL {
+            candidates.append(resources.appendingPathComponent("OCAuxiliaryTools.app",
+                                                               isDirectory: true))
+        }
+        candidates.append(URL(fileURLWithPath: "/Applications/OCAuxiliaryTools.app"))
+        guard let app = candidates.first(where: { fm.fileExists(atPath: $0.path) }) else {
+            let a = NSAlert()
+            a.messageText = L("未找到 OCAT")
+            a.informativeText = L("应用内未内置 OCAuxiliaryTools，本机 /Applications 下也没有找到。")
+            a.addButton(withTitle: L("知道了"))
+            a.runModal()
+            return
+        }
+        let cfg = NSWorkspace.OpenConfiguration()
+        cfg.activates = true
+        NSWorkspace.shared.openApplication(at: app, configuration: cfg) { _, error in
+            guard let error else { return }
+            DispatchQueue.main.async {
+                let a = NSAlert()
+                a.messageText = L("打开 OCAT 失败")
+                a.informativeText = error.localizedDescription
+                a.addButton(withTitle: L("知道了"))
+                a.runModal()
+            }
         }
     }
 

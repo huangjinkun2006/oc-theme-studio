@@ -15,6 +15,7 @@
 - **真实 QEMU 引导**：把当前主题叠加到临时 EFI 副本，用内置 QEMU + OVMF 真实启动 OpenCore，不写入真机 EFI
 - **主题商店**：按「完整主题 / 图标区 / 背景区 / 字体区 / EFI 配置包」分类浏览、筛选、下载与上传；服务器不可达时自动回退到内置离线示例
 - **多语言界面**：简体中文 / English / 日本語 / 한국어，可跟随系统语言或手动切换（侧边栏「语言」或菜单「工具 → 语言」）
+- **内置 OCAT**：随 App 附带 OCAuxiliaryTools（MIT），侧边栏「OCAT」按钮一键打开，用于编辑 config.plist 与更新 OpenCore
 
 ## 多语言
 
@@ -102,11 +103,13 @@ xattr -cr "/Applications/OC Theme Studio.app"
 | `Info.plist` | App 配置与 ATS 策略 |
 | `Presets/` | 内置图标池、壁纸与预设定义 |
 | `Store/` | 离线主题目录 |
+| `Vendor/` | 内置 OCAuxiliaryTools 与 MIT 许可证 |
 | `dmg/` | DMG 打包脚本、布局与背景生成 |
 | `build.sh` | 编译并组装 `.app` |
 
 ## 版本
 
+- **2.9.10.2**：把 OCAuxiliaryTools 整包内置到 `.app/Contents/Resources/`，侧边栏新增 OCAT 启动按钮（找不到内置副本时回退到 `/Applications`）。OCAT 为 MIT 许可，许可证原文随包附带。
 - **2.9.10.1**：界面支持简体中文 / English / 日本語 / 한국어。侧边栏新增「语言」入口，可跟随系统或手动指定，切换后重建主窗口并持久化到 `state.json`。中文原文即翻译键，缺失回落中文；`LF()` 支持带数字/参数的模板（如「已加入 %d 个启动项」）按目标语言重排。官网商店与 README 同步提供四语版本。
 - **2.9.9.21**：修复 AI 生成主题保存后背景被内置 GTA 图覆盖（`iconFiles()` 第二轮覆盖第一轮渲染结果）；修复 `state.json` 被整体覆盖导致外观主题丢失；主界面预览补上底部电源 / 重启控件。
 - **2.9.9.15**：重做主窗口视觉层次，建立全局柔和按钮与预览卡片样式。

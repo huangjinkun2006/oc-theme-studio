@@ -48,6 +48,16 @@ if [ -d "$HERE/Store" ]; then
   cp -R "$HERE/Store" "$APP/Contents/Resources/Store"
 fi
 
+# Bundled OCAuxiliaryTools (MIT, see Vendor/OCAuxiliaryTools-LICENSE.txt).
+# The sidebar button launches this copy, falling back to /Applications.
+if [ -d "$HERE/Vendor/OCAuxiliaryTools.app" ]; then
+  cp -R "$HERE/Vendor/OCAuxiliaryTools.app" "$APP/Contents/Resources/OCAuxiliaryTools.app"
+  /usr/bin/xattr -dr com.apple.quarantine \
+    "$APP/Contents/Resources/OCAuxiliaryTools.app" 2>/dev/null || true
+  cp "$HERE/Vendor/OCAuxiliaryTools-LICENSE.txt" \
+    "$APP/Contents/Resources/OCAuxiliaryTools-LICENSE.txt"
+fi
+
 # Real QEMU boot preview runtime: QEMU binary, OVMF firmware and a read-only
 # EFI base copied into the app bundle. The app never writes to this base.
 if [ -d "$ROOT/qemu-fa506iv/install" ] && [ -d "$ROOT/qemu-fa506iv/efi-base" ]; then

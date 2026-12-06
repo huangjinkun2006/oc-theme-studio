@@ -15,6 +15,7 @@ A native macOS OpenCore theme editor written in Swift / AppKit. No third-party d
 - **Live QEMU boot** — overlay the current theme onto a temporary EFI copy and boot OpenCore for real with the bundled QEMU + OVMF; your machine's EFI is never touched
 - **Theme store** — browse, filter, download and upload by *full theme / icons / backgrounds / fonts / EFI profile*, with automatic fallback to bundled offline samples
 - **Multi-language UI** — Simplified Chinese / English / 日本語 / 한국어, either following the system language or set manually (sidebar "Language" or Tools → Language)
+- **Bundled OCAT** — OCAuxiliaryTools (MIT) ships with the app; the sidebar OCAT button launches it for config.plist editing and OpenCore updates
 
 ## Languages
 
@@ -102,11 +103,13 @@ Entry points: "✨ One-click AI Theme" on the left of the theme library, or Tool
 | `Info.plist` | App configuration and ATS policy |
 | `Presets/` | Bundled icon pool, wallpapers and preset definitions |
 | `Store/` | Offline theme catalogue |
+| `Vendor/` | Bundled OCAuxiliaryTools and its MIT licence |
 | `dmg/` | DMG packaging scripts, layout and background generation |
 | `build.sh` | Compiles and assembles the `.app` |
 
 ## Version history
 
+- **2.9.10.2** — OCAuxiliaryTools is now bundled whole in `.app/Contents/Resources/`, with a sidebar OCAT button (falls back to `/Applications` if the bundled copy is missing). OCAT is MIT-licensed and its licence text ships with the app.
 - **2.9.10.1** — the UI now ships in Simplified Chinese / English / 日本語 / 한국어. A "Language" entry in the sidebar follows the system or takes an explicit choice, rebuilds the main window and persists to `state.json`. Chinese source text is the translation key and missing entries fall back to Chinese; `LF()` supports templates with numbers and arguments (e.g. "已加入 %d 个启动项") reordered per language. The web store and this README are available in all four languages too.
 - **2.9.9.21** — fixed AI themes whose saved background was overwritten by the bundled GTA image (`iconFiles()` ran a second pass over the first pass's output); fixed `state.json` being overwritten wholesale and losing the app appearance; added the bottom power / restart controls to the in-app preview.
 - **2.9.9.15** — rebuilt the main window's visual hierarchy with global soft buttons and preview cards.
