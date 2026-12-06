@@ -1688,6 +1688,48 @@ enum EFIActions {
         }
     }
 
+    /// Replace a subtree of EFI/OC with files downloaded by Sync. The old
+    /// subtree is kept alongside the new one until the copy succeeds, and is
+    /// restored by the trap on any failure. Uses the same backup list as the
+    /// other writers so the previous state stays recoverable.
+    static func syncFiles(from src: URL, into subpath: String,
+                          device dev: String, mount: String) -> ActionResult {
+        do {
+            let mp = try verify(device: dev, mount: mount)
+            let oc = URL(fileURLWithPath: mp).appendingPathComponent("EFI/OC", isDirectory: true)
+            guard efiIsDir(oc) else { return .fail(L("未找到 EFI/OC 目录")) }
+            let backup = try makeBackup(oc: oc, device: dev, mount: mp,
+                                        theme: L("Sync 更新前快照"), suffix: "sync")
+            let token = String(UUID().uuidString.prefix(8)).lowercased()
+            let old = oc.appendingPathComponent(".octheme-sync-old-" + token, isDirectory: true)
+            let target = oc.appendingPathComponent(subpath, isDirectory: true)
+            let lines: [String] = [
+                "OCT_OLD=" + shq(old.path),
+                "OCT_TGT=" + shq(target.path),
+                "OCT_SRC=" + shq(src.path),
+                "trap 'if [ -d \"$OCT_OLD\" ]; then /bin/rm -rf \"$OCT_TGT\"; "
+                    + "/bin/mv \"$OCT_OLD\" \"$OCT_TGT\"; fi' EXIT",
+                "/bin/mkdir -p \"$OCT_OLD\"",
+                "if [ -d \"$OCT_TGT\" ]; then /bin/cp -R \"$OCT_TGT/.\" \"$OCT_OLD/\"; fi",
+                "/bin/mkdir -p \"$OCT_TGT\"",
+                "/bin/cp -R " + shq(src.path + "/.") + " \"$OCT_TGT/\"",
+                "trap - EXIT",
+                "/bin/rm -rf \"$OCT_OLD\"",
+            ]
+            let done = runEFIWrite(lines, mount: mp)
+            guard done.ok else {
+                return ActionResult(ok: false, message: done.message, backupId: backup.id)
+            }
+            return ActionResult(ok: true,
+                                message: L("同步完成，已自动备份。")
+                                    + "\n" + LT("备份编号：{0}", "\(backup.id)"),
+                                backupId: backup.id,
+                                inspect: try? EFIInspect.inspect(mount: mp))
+        } catch {
+            return .fail(error.localizedDescription)
+        }
+    }
+
     /// Per OpenCore Configuration.tex the valid values are Auto / Enabled /
     /// Disabled — note "Enabled", not "Enable" (an older app typo OpenCore
     /// silently ignored, falling back to Auto). We keep the existing

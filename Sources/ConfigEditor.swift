@@ -100,6 +100,7 @@ final class ConfigEditorView: NSView, NSTableViewDataSource, NSTableViewDelegate
     private let toolsBtn = UI.button(L("工具"), height: 26)
     private let saveBtn = UI.primaryButton(L("保存到 EFI"), height: 30)
     private let statusF = NSTextField(labelWithString: "")
+    private var syncController: OCSyncController?
 
     override var isFlipped: Bool { true }
 
@@ -595,7 +596,20 @@ final class ConfigEditorView: NSView, NSTableViewDataSource, NSTableViewDelegate
         let pw = NSMenuItem(title: L("生成 Vault 密码哈希"),
                             action: #selector(passwordTool), keyEquivalent: "")
         pw.target = self
+        let patch = NSMenuItem(title: L("内核补丁编辑…"),
+                               action: #selector(editKernelPatches), keyEquivalent: "")
+        patch.target = self
+        let migrate = NSMenuItem(title: L("补齐缺失键（迁移）"),
+                                 action: #selector(migrateConfig), keyEquivalent: "")
+        migrate.target = self
         menu.addItem(hex); menu.addItem(pw)
+        menu.addItem(NSMenuItem.separator())
+        let sync = NSMenuItem(title: L("同步更新 OpenCore / Kext…"),
+                              action: #selector(openSync), keyEquivalent: "")
+        sync.target = self
+        menu.addItem(patch); menu.addItem(migrate)
+        menu.addItem(NSMenuItem.separator())
+        menu.addItem(sync)
         menu.popUp(positioning: nil, at: NSPoint(x: 0, y: sender.bounds.height + 4),
                    in: sender)
     }
@@ -645,6 +659,158 @@ final class ConfigEditorView: NSView, NSTableViewDataSource, NSTableViewDelegate
         guard a.runModal() == .alertFirstButtonReturn else { return }
         let out = runTool(exe, args: [], stdin: f.stringValue + "\n")
         showResult(L("生成结果"), out)
+    }
+
+    @objc private func openSync() {
+        let c = syncController ?? OCSyncController()
+        syncController = c
+        c.syncView.partitionProvider = { [weak self] in self?.partitionProvider?() }
+        c.window?.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
+    }
+
+    // MARK: - Kernel patches / config migration
+
+    private func dataFromHex(_ s: String) -> Data {
+        let t = s.filter { $0.isHexDigit }
+        var bytes: [UInt8] = []
+        var i = t.startIndex
+        while i < t.endIndex {
+            let j = t.index(i, offsetBy: 2, limitedBy: t.endIndex) ?? t.endIndex
+            if j == t.endIndex { break }
+            bytes.append(UInt8(String(t[i..<j]), radix: 16) ?? 0)
+            i = j
+        }
+        return Data(bytes)
+    }
+
+    private func hexFromData(_ d: Data?) -> String {
+        (d ?? Data()).map { String(format: "%02X", $0) }.joined()
+    }
+
+    @objc private func editKernelPatches() {
+        guard !plist.isEmpty else { alert(L("尚未读取配置")); return }
+        guard let root = plist as? NSMutableDictionary else { return }
+        let kernel = (root["Kernel"] as? NSMutableDictionary) ?? NSMutableDictionary()
+        let patches = (kernel["Patch"] as? NSMutableArray) ?? NSMutableArray()
+
+        while true {
+            let a = NSAlert()
+            a.messageText = L("内核补丁编辑")
+            a.informativeText = LF("共 %d 条。选一条后可编辑或删除；添加会插入 OCAT 的 TRIM 预设补丁。", patches.count)
+            let pop = NSPopUpButton(frame: NSRect(x: 0, y: 0, width: 420, height: 24))
+            for (i, p) in patches.enumerated() {
+                let d = p as? NSDictionary
+                let comment = d?["Comment"] as? String ?? ""
+                pop.addItem(withTitle: comment.isEmpty ? "Patch \(i + 1)" : comment)
+            }
+            if patches.count == 0 { pop.addItem(withTitle: L("（空）")) }
+            a.accessoryView = pop
+            a.addButton(withTitle: L("添加"))
+            a.addButton(withTitle: L("编辑"))
+            a.addButton(withTitle: L("删除"))
+            a.addButton(withTitle: L("完成"))
+            let r = a.runModal()
+            if r.rawValue == 1003 { break }
+            if r.rawValue == 1000 {
+                var patch: NSMutableDictionary = NSMutableDictionary(dictionary: [
+                    "Comment": "New patch", "Enabled": true,
+                    "Find": Data(), "Replace": Data()])
+                if let url = ocatDatabase?.appendingPathComponent(
+                    "preset/Kernel-Patch/Enable TRIM for SSD.plist"),
+                   let data = try? Data(contentsOf: url),
+                   let obj = try? PropertyListSerialization.propertyList(
+                       from: data, options: [.mutableContainers], format: nil),
+                   let rootObj = obj as? NSDictionary,
+                   let kernelObj = rootObj["Kernel"] as? NSDictionary,
+                   let arr = kernelObj["Patch"] as? NSArray, arr.count > 0, let first = (arr as? [Any])?.first {
+                    patch = (first as? NSMutableDictionary) ??
+                        ((first as? NSDictionary)?.mutableCopy() as? NSMutableDictionary) ?? patch
+                }
+                patches.add(patch)
+                continue
+            }
+            let idx = pop.indexOfSelectedItem
+            guard idx >= 0, idx < patches.count else { continue }
+            if r.rawValue == 1002 {
+                patches.removeObject(at: idx)
+                continue
+            }
+            guard r.rawValue == 1001,
+                  let p = patches[idx] as? NSMutableDictionary else { continue }
+
+            let box = NSView(frame: NSRect(x: 0, y: 0, width: 440, height: 152))
+            func label(_ t: String, _ y: CGFloat) -> NSTextField {
+                let l = NSTextField(labelWithString: t)
+                l.frame = NSRect(x: 0, y: y, width: 90, height: 20)
+                l.font = NSFont.systemFont(ofSize: 11)
+                return l
+            }
+            let commentF = NSTextField(frame: NSRect(x: 96, y: 122, width: 336, height: 22))
+            commentF.stringValue = p["Comment"] as? String ?? ""
+            let findF = NSTextField(frame: NSRect(x: 96, y: 88, width: 336, height: 22))
+            findF.stringValue = hexFromData(p["Find"] as? Data)
+            let replaceF = NSTextField(frame: NSRect(x: 96, y: 54, width: 336, height: 22))
+            replaceF.stringValue = hexFromData(p["Replace"] as? Data)
+            let enabledPop = NSPopUpButton(frame: NSRect(x: 96, y: 20, width: 120, height: 22))
+            enabledPop.addItems(withTitles: ["true", "false"])
+            enabledPop.selectItem(at: (p["Enabled"] as? Bool == true) ? 0 : 1)
+            for v in [label(L("说明"), 124), commentF,
+                      label("Find (HEX)", 90), findF,
+                      label("Replace (HEX)", 56), replaceF,
+                      label(L("启用"), 22), enabledPop] as [NSView] { box.addSubview(v) }
+            let e = NSAlert()
+            e.messageText = L("编辑补丁")
+            e.accessoryView = box
+            e.addButton(withTitle: L("确定"))
+            e.addButton(withTitle: L("取消"))
+            guard e.runModal() == .alertFirstButtonReturn else { continue }
+            p["Comment"] = commentF.stringValue
+            p["Find"] = dataFromHex(findF.stringValue)
+            p["Replace"] = dataFromHex(replaceF.stringValue)
+            p["Enabled"] = enabledPop.indexOfSelectedItem == 0
+            patches.replaceObject(at: idx, with: p)
+        }
+        kernel["Patch"] = patches
+        root["Kernel"] = kernel
+        for row in rows where row.path == "Kernel.Patch" {
+            row.edited = true; row.value = patches
+        }
+        table.reloadData()
+        setStatus(L("内核补丁已更新，尚未保存到 EFI"))
+    }
+
+    @objc private func migrateConfig() {
+        guard let refURL = ocatDatabase?.appendingPathComponent("preset/PreSet.plist"),
+              let data = try? Data(contentsOf: refURL),
+              let obj = try? PropertyListSerialization.propertyList(
+                  from: data, options: [.mutableContainers], format: nil),
+              let ref = obj as? NSDictionary,
+              let root = plist as? NSMutableDictionary else {
+            alert(L("未找到迁移模板")); return
+        }
+        var added = 0
+        func merge(_ target: NSMutableDictionary, _ source: NSDictionary) {
+            for (k, v) in source {
+                guard let key = k as? String, !key.hasPrefix("#") else { continue }
+                if target[key] == nil {
+                    target[key] = (v as? NSObject)?.mutableCopy() ?? v
+                    added += 1
+                } else if let td = target[key] as? NSMutableDictionary,
+                          let sd = v as? NSDictionary {
+                    merge(td, sd)
+                }
+            }
+        }
+        merge(root, ref)
+        rows = []
+        flatten(root, prefix: "")
+        rows.sort { $0.path.localizedCompare($1.path) == .orderedAscending }
+        for row in rows { row.edited = true }
+        table.reloadData()
+        refreshEditor()
+        setStatus(LT("已补齐 %d 个缺失键，尚未保存到 EFI", "\(added)"))
+        showResult(L("迁移完成"), LT("已补齐 %d 个缺失键。已有值保持不变，建议随后点「校验配置」。", "\(added)"))
     }
 
     // MARK: - Save

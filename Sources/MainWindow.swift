@@ -373,6 +373,7 @@ final class EFIColumnView: NSView {
     let canopyBtn = UI.button("安装 / 更新 OpenCanopy.efi 驱动", height: 30)
     let canopyHint = UI.label("从 OpenCore 同版本 RELEASE 包里选 X64/EFI/OC/Drivers/OpenCanopy.efi；会自动校验架构、启用驱动并备份。",
                               size: Design.Font.caption, color: .secondaryLabelColor)
+    let verboseChk = UI.checkbox("啰嗦模式 (-v)", on: false)
 
     let chimeGroup = PanelGroupView(title: "开机音效")
     let chimeState = UI.statusPanel("未选择 EFI 分区", size: Design.Font.smallStrong, color: Design.Color.textSecondary)
@@ -454,6 +455,7 @@ final class EFIColumnView: NSView {
         ocGroup.add(ocInfo, height: 214)
         ocGroup.add(canopyBtn, height: 30)
         ocGroup.add(canopyHint, height: 34)
+        ocGroup.add(verboseChk, height: 24)
 
         chimeGroup.add(chimeState, height: 72)
         chimeGroup.add(ButtonRowN([chimeOnBtn, chimeAutoBtn, chimeOffBtn]), height: 30)
@@ -477,7 +479,7 @@ final class EFIColumnView: NSView {
         d.spacing = 12
         d.padding = 14
         d.add(efiGroup, height: 332)
-        d.add(ocGroup, height: 338)
+        d.add(ocGroup, height: 362)
         d.add(chimeGroup, height: 192)
         d.add(applyGroup, height: 234)
         d.add(backupGroup, height: 268)
@@ -852,6 +854,7 @@ final class MainWindowController: NSWindowController, NSTableViewDataSource,
                          (e.finderBtn, #selector(openFinder)),
                          (e.loadCurrentBtn, #selector(loadCurrentTheme)),
                          (e.canopyBtn, #selector(installCanopyDriver)),
+                         (e.verboseChk, #selector(toggleVerboseMode)),
                          (e.applyBtn, #selector(confirmApply)),
                          (e.restoreBtn, #selector(confirmRestore)),
                          (e.chimeOnBtn, #selector(setChimeOn)),
@@ -2229,6 +2232,7 @@ final class MainWindowController: NSWindowController, NSTableViewDataSource,
             e.chimeState.stringValue = L("开机音效：挂载 EFI 分区后可设置")
         }
         e.ocInfo.stringValue = lines.joined(separator: "\n")
+        refreshVerboseState()
         updateApplyButton()
     }
 
@@ -2330,6 +2334,67 @@ final class MainWindowController: NSWindowController, NSTableViewDataSource,
                 self.root.statusBar.set(r.ok ? LT("开机音效：{0}", "\(label)") : r.message, busy: false)
             }
         }
+    }
+
+    // MARK: - Verbose boot (-v)
+
+    private static let bootArgsGUID = "7C436110-AB2A-4BBB-A880-FE41995C9F82"
+
+    /// Reflect the boot-args state of the selected EFI. Safe to call often:
+    /// setting NSButton.state programmatically does not fire its action.
+    private func refreshVerboseState() {
+        guard let p = selectedPartition, p.mounted,
+              let data = try? Data(contentsOf: URL(fileURLWithPath: p.mountPoint)
+                  .appendingPathComponent("EFI/OC/config.plist")),
+              let obj = try? PropertyListSerialization.propertyList(
+                  from: data, options: [.mutableContainers], format: nil),
+              let pl = obj as? [String: Any],
+              let nvram = pl["NVRAM"] as? NSDictionary,
+              let add = nvram["Add"] as? NSDictionary,
+              let guid = add[Self.bootArgsGUID] as? NSDictionary,
+              let args = guid["boot-args"] as? String else {
+            root.efi.verboseChk.state = .off
+            return
+        }
+        root.efi.verboseChk.state = args.split(separator: " ").contains("-v") ? .on : .off
+    }
+
+    @objc private func toggleVerboseMode() {
+        guard let p = selectedPartition, p.mounted else {
+            root.efi.verboseChk.state = .off
+            notify(L("未选择 EFI 分区"), L("请先选择并挂载 EFI 分区再切换啰嗦模式。"))
+            return
+        }
+        let cfg = URL(fileURLWithPath: p.mountPoint)
+            .appendingPathComponent("EFI/OC/config.plist")
+        guard let data = try? Data(contentsOf: cfg),
+              let obj = try? PropertyListSerialization.propertyList(
+                  from: data, options: [.mutableContainers], format: nil),
+              let pl = obj as? [String: Any] else {
+            root.efi.verboseChk.state = .off
+            notify(L("读取失败"), L("EFI/OC/config.plist 无法解析。"))
+            return
+        }
+        let nvram = (pl["NVRAM"] as? NSMutableDictionary) ?? NSMutableDictionary()
+        let add = (nvram["Add"] as? NSMutableDictionary) ?? NSMutableDictionary()
+        let guid = (add[Self.bootArgsGUID] as? NSMutableDictionary) ?? NSMutableDictionary()
+        let current = guid["boot-args"] as? String ?? ""
+        var tokens = current.split(separator: " ").map(String.init).filter { $0 != "-v" }
+        let enabling = root.efi.verboseChk.state == .on
+        if enabling { tokens.insert("-v", at: 0) }
+        guid["boot-args"] = tokens.joined(separator: " ")
+        add[Self.bootArgsGUID] = guid
+        nvram["Add"] = add
+        var edited = pl
+        edited["NVRAM"] = nvram
+
+        let result = EFIActions.saveConfig(edited, device: p.device, mount: p.mountPoint)
+        let a = NSAlert()
+        a.messageText = result.ok ? L("设置成功") : L("设置失败")
+        a.informativeText = result.message
+        a.addButton(withTitle: L("知道了"))
+        a.runModal()
+        refreshVerboseState()
     }
 
     @objc private func setChimeOn() { applyChime(mode: "on", label: L("开启 · 每次启动必响")) }

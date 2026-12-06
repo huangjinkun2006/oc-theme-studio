@@ -17,6 +17,7 @@
 - **多语言界面**：简体中文 / English / 日本語 / 한국어，可跟随系统语言或手动切换（侧边栏「语言」或菜单「工具 → 语言」）
 - **内置 OCAT**：随 App 附带 OCAuxiliaryTools（MIT），侧边栏「OCAT」按钮一键打开，用于编辑 config.plist 与更新 OpenCore
 - **OCAT 工具集**：编辑器内可直接跑 ocvalidate 校验、从 config 一键生成 EFI 文件夹、套用 Intel/AMD Quirks 预设与基础配置，并有 ASCII ↔ HEX 和 Vault 密码 hash/salt 工具
+- **Sync 与引导参数**：编辑器内可同步 OpenCore / Resources / Kext，编辑内核补丁、补齐缺失键；主界面 EFI 栏直接切换啰嗦模式 (-v)
 - **config.plist 编辑器**：侧边栏「配置」直接在主窗口内打开，树形浏览所有设置项、搜索、编辑值，写回 EFI 时自动备份并可通过「备份 / 恢复」还原
 
 ## 多语言
@@ -113,6 +114,7 @@ xattr -cr "/Applications/OC Theme Studio.app"
 
 ## 版本
 
+- **2.9.10.5**：把 OCAT 剩余高价值能力接进来：Sync 更新 OpenCore / Resources / Kext（GitHub 发布源、自动备份与回滚）、内核补丁编辑、对照模板补齐缺失键；主界面 EFI 栏新增啰嗦模式 (-v) 开关，写入 boot-args 时自动备份。
 - **2.9.10.4**：把 OCAT 的高价值工具原生接入 config 编辑器：ocvalidate 1.0.8 校验、一键生成 EFI 文件夹、Intel/AMD Quirks 预设与基础配置库、ASCII ↔ HEX 转换、Vault 密码 hash/salt。
 - **2.9.10.3**：新增原生内嵌的 config.plist 编辑器（侧边栏「配置」）。支持按 key path 浏览/搜索全部设置项，编辑字符串、整数、布尔值与字符串数组；保存复用现有事务写入与自动备份。
 - **2.9.10.2**：把 OCAuxiliaryTools 整包内置到 `.app/Contents/Resources/`，侧边栏新增 OCAT 启动按钮（找不到内置副本时回退到 `/Applications`）。OCAT 为 MIT 许可，许可证原文随包附带。

@@ -17,6 +17,7 @@ Swift / AppKit で書かれた macOS ネイティブの OpenCore テーマエデ
 - **多言語 UI** — 简体中文 / English / 日本語 / 한국어。システム言語に従うか手動で切り替え（サイドバーの「言語」またはツール → 言語）
 - **OCAT 内蔵** — OCAuxiliaryTools（MIT）をアプリに同梱。サイドバーの OCAT ボタンから起動し、config.plist 編集や OpenCore 更新ができます
 - **OCAT ツール群** — ocvalidate 検証、config から EFI フォルダを一括生成、Intel / AMD の Quirks プリセットと基本設定、ASCII ↔ HEX 変換、Vault パスワード hash/salt
+- **Sync と起動引数** — OpenCore / Resources / Kext の同期、カーネルパッチ編集、不足キーの補完、メイン画面 EFI 欄での詳細起動 (-v) 切り替え
 - **config.plist エディタ** — サイドバーの「設定」からメイン画面内で直接編集。全設定項目を閲覧・検索し、値を変更して自動バックアップ付きで書き戻せます
 
 ## 言語
@@ -113,6 +114,7 @@ xattr -cr "/Applications/OC Theme Studio.app"
 
 ## バージョン履歴
 
+- **2.9.10.5** — OCAT の残りの主要機能を追加: GitHub リリースからの OpenCore / Resources / Kext 同期（バックアップとロールバック付き）、カーネルパッチ編集、テンプレートによる不足キーの補完、メイン画面 EFI 欄の詳細起動 (-v) スイッチ。
 - **2.9.10.4** — OCAT の主要ツールをネイティブエディタに接続: ocvalidate 1.0.8 による検証、config からの EFI フォルダ一括生成、Intel / AMD Quirks プリセットと基本設定、ASCII ↔ HEX 変換、Vault パスワード hash/salt。
 - **2.9.10.3** — ネイティブ内蔵の config.plist エディタを追加（サイドバー「設定」）。キーパスで全設定項目を閲覧・検索し、文字列 / 整数 / 真偽値 / 文字列配列を編集可能。保存は既存のトランザクション書き込みと自動バックアップを利用します。
 - **2.9.10.2** — OCAuxiliaryTools を `.app/Contents/Resources/` に丸ごと同梱し、サイドバーに OCAT 起動ボタンを追加（内蔵コピーが無い場合は `/Applications` にフォールバック）。OCAT は MIT ライセンスで、ライセンス本文も同梱します。
