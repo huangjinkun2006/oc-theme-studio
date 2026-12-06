@@ -2710,13 +2710,12 @@ final class MainWindowController: NSWindowController, NSTableViewDataSource,
 
     // MARK: Help
 
+    private var helpWindow: HelpWindowController?
+
     @objc func showHelp() {
-        let a = NSAlert()
-        a.messageText = L("OC Theme Studio · 原生 Swift 版") + " " + AppUpdater.currentVersion
-        a.informativeText = L10n.helpBody()
-        a.alertStyle = .informational
-        a.addButton(withTitle: L("知道了"))
-        if let w = window { a.beginSheetModal(for: w, completionHandler: nil) }
-        else { a.runModal() }
+        let h = helpWindow ?? HelpWindowController()
+        helpWindow = h
+        h.window?.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
     }
 }

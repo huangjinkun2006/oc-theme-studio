@@ -313,4 +313,10 @@ extension L10n {
         guard let sections = helpSections[lang] ?? helpSections[.zh] else { return "" }
         return sections.map { "\($0.0)\n\($0.1)" }.joined(separator: "\n\n")
     }
+
+    /// Section pairs, used by the scrollable help window to style headings.
+    static func helpPairs() -> [(String, String)] {
+        let lang = shared.resolved
+        return helpSections[lang] ?? helpSections[.zh] ?? []
+    }
 }

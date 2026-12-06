@@ -114,6 +114,7 @@ Entry points: "✨ One-click AI Theme" on the left of the theme library, or Tool
 
 ## Version history
 
+- **2.9.10.6** — Help moved from a non-scrolling alert into a proper scrollable window with styled headings and a remembered top position.
 - **2.9.10.5** — added the remaining high-value OCAT features: Sync for OpenCore / Resources / Kexts from GitHub releases with backup and rollback, a kernel patch editor, template-based key migration, and a verbose boot (-v) switch on the main EFI panel.
 - **2.9.10.4** — wired OCAT's high-value tools into the native editor: ocvalidate 1.0.8 checks, one-click EFI folder generation, Intel/AMD quirk presets and base configs, ASCII ↔ HEX conversion and Vault password hash/salt generation.
 - **2.9.10.3** — added a native, embedded config.plist editor (sidebar Config). Browse and search every setting by key path; edit strings, integers, booleans and string arrays. Saving reuses the existing staged writer with an automatic backup.

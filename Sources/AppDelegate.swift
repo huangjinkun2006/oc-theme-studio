@@ -15,6 +15,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NSApp.activate(ignoringOtherApps: true)
         AppDelegate.shared = self
         showPendingEFIWriteRecoveryIfNeeded()
+        // Debug hook: open the (scrollable) help window on launch for screenshots.
+        if ProcessInfo.processInfo.environment["OCTHEME_SHOW_HELP"] == "1" {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { [weak self] in
+                self?.mainWindow?.showHelp()
+            }
+        }
         // Optional real QEMU boot preview on launch (set from the QEMU panel).
         if (jsonRead(Paths.state)?["autoBootSim"] as? Bool) == true {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak self] in
