@@ -2,6 +2,8 @@
 .build/
 .cache/
 *.app/
+# 内置 OCAT 是需要随源码分发的第三方 App，不是本地构建产物
+!Vendor/OCAuxiliaryTools.app/
 *.dmg
 *.dSYM/
 *.o
