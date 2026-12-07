@@ -629,6 +629,14 @@ final class RootView: NSView {
     let statusBar = StatusBarView()
     /// 功能面板内嵌容器（覆盖侧边栏右侧的全部主体区域）。
     let host = EmbeddedHostView()
+    /// 每个大区的外壳：macOS 26 外观下是官方 NSGlassEffectView，
+    /// 其它情况就是原视图本身。布局只改外壳的 frame。
+    private let sidebarSlot: NSView
+    private let librarySlot: NSView
+    private let previewSlot: NSView
+    private let efiSlot: NSView
+    private let hostSlot: NSView
+    private let statusSlot: NSView
     private let dividerRail = NSView()
     private let dividerA = NSView()
     private let dividerB = NSView()
@@ -640,15 +648,24 @@ final class RootView: NSView {
     private(set) var embedded = false
 
     override init(frame frameRect: NSRect) {
+        let radius = Design.Radius.card
+        sidebarSlot = LiquidGlass.host(for: sidebar, cornerRadius: radius)
+        librarySlot = LiquidGlass.host(for: library, cornerRadius: radius)
+        previewSlot = LiquidGlass.host(for: preview, cornerRadius: radius)
+        efiSlot = LiquidGlass.host(for: efi, cornerRadius: radius)
+        hostSlot = LiquidGlass.host(for: host, cornerRadius: radius)
+        statusSlot = LiquidGlass.host(for: statusBar, cornerRadius: radius)
         super.init(frame: frameRect)
         for v in [dividerRail, dividerA, dividerB] {
             v.wantsLayer = true
             v.layer?.backgroundColor = Design.Color.separator.cgColor
             addSubview(v)
         }
-        host.isHidden = true
+        hostSlot.isHidden = true
         addSubview(sky)
-        for v in [sidebar, library, preview, efi, host, statusBar] as [NSView] { addSubview(v) }
+        for v in [sidebarSlot, librarySlot, previewSlot, efiSlot, hostSlot, statusSlot] as [NSView] {
+            addSubview(v)
+        }
         // Accept drops anywhere in the window, not just on the small library column.
         registerForDraggedTypes(themeDragTypes)
     }
@@ -658,8 +675,10 @@ final class RootView: NSView {
     func showEmbedded(_ on: Bool) {
         guard embedded != on else { return }
         embedded = on
-        host.isHidden = !on
-        for v in [library, preview, efi, dividerA, dividerB] as [NSView] { v.isHidden = on }
+        hostSlot.isHidden = !on
+        for v in [librarySlot, previewSlot, efiSlot, dividerA, dividerB] as [NSView] {
+            v.isHidden = on
+        }
         needsLayout = true
     }
 
@@ -710,16 +729,16 @@ final class RootView: NSView {
         let leftW: CGFloat = 272
         let rightW: CGFloat = min(344, max(300, w * 0.27))
         let bodyH = h - barH - top
-        sidebar.frame = NSRect(x: 0, y: barH, width: railW, height: bodyH)
-        library.frame = NSRect(x: railW, y: barH, width: leftW, height: bodyH)
-        preview.frame = NSRect(x: railW + leftW, y: barH,
-                               width: w - railW - leftW - rightW, height: bodyH)
-        efi.frame = NSRect(x: w - rightW, y: barH, width: rightW, height: bodyH)
+        sidebarSlot.frame = NSRect(x: 0, y: barH, width: railW, height: bodyH)
+        librarySlot.frame = NSRect(x: railW, y: barH, width: leftW, height: bodyH)
+        previewSlot.frame = NSRect(x: railW + leftW, y: barH,
+                                   width: w - railW - leftW - rightW, height: bodyH)
+        efiSlot.frame = NSRect(x: w - rightW, y: barH, width: rightW, height: bodyH)
         dividerRail.frame = NSRect(x: railW, y: barH, width: 1, height: bodyH)
         dividerA.frame = NSRect(x: railW + leftW, y: barH, width: 1, height: bodyH)
         dividerB.frame = NSRect(x: w - rightW, y: barH, width: 1, height: bodyH)
-        host.frame = NSRect(x: railW, y: barH, width: w - railW, height: bodyH)
-        statusBar.frame = NSRect(x: 0, y: 0, width: w, height: barH)
+        hostSlot.frame = NSRect(x: railW, y: barH, width: w - railW, height: bodyH)
+        statusSlot.frame = NSRect(x: 0, y: 0, width: w, height: barH)
     }
 }
 

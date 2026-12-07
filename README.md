@@ -114,6 +114,7 @@ xattr -cr "/Applications/OC Theme Studio.app"
 
 ## 版本
 
+- **2.9.10.7**：macOS 26 外观改为整个界面使用 Apple 官方 `NSGlassEffectView`（侧边栏、三栏主体、状态栏与内嵌面板），不再只是分组卡片。
 - **2.9.10.6**：「使用说明」从不可滚动的弹窗改为带滚动条的独立窗口，长文档完整可读，标题分级排版，打开时定位到开头。
 - **2.9.10.5**：把 OCAT 剩余高价值能力接进来：Sync 更新 OpenCore / Resources / Kext（GitHub 发布源、自动备份与回滚）、内核补丁编辑、对照模板补齐缺失键；主界面 EFI 栏新增啰嗦模式 (-v) 开关，写入 boot-args 时自动备份。
 - **2.9.10.4**：把 OCAT 的高价值工具原生接入 config 编辑器：ocvalidate 1.0.8 校验、一键生成 EFI 文件夹、Intel/AMD Quirks 预设与基础配置库、ASCII ↔ HEX 转换、Vault 密码 hash/salt。

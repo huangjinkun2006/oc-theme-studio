@@ -114,6 +114,7 @@ xattr -cr "/Applications/OC Theme Studio.app"
 
 ## 버전 기록
 
+- **2.9.10.7** — macOS 26 테마를 앱 전체(사이드바, 3개 열, 상태 표시줄, 내장 패널)에서 Apple 공식 NSGlassEffectView를 사용하도록 변경했습니다.
 - **2.9.10.6** — '사용 안내'를 스크롤되지 않는 얼럿에서 스크롤 가능한 전용 창으로 변경했습니다. 제목을 꾸미고 열면 처음부터 표시합니다.
 - **2.9.10.5** — OCAT의 나머지 핵심 기능을 추가했습니다: GitHub 릴리스에서 OpenCore / Resources / Kext 동기화(백업 및 롤백 포함), 커널 패치 편집, 템플릿 기반 누락 키 보완, 메인 EFI 패널의 상세 부팅(-v) 스위치.
 - **2.9.10.4** — OCAT의 핵심 도구를 네이티브 편집기에 연결했습니다: ocvalidate 1.0.8 검증, config에서 EFI 폴더 생성, Intel/AMD Quirks 프리셋과 기본 설정, ASCII ↔ HEX 변환, Vault 비밀번호 hash/salt 생성.
