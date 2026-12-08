@@ -6,6 +6,11 @@ import AppKit
 // keeping the wrapped view — and every control/outlet/action inside it — fully
 // intact. On older systems (or the Aero theme) the wrapper is a plain NSView
 // so the caller's frame math is identical in both cases.
+//
+// Key rule from Apple's "Adopting Liquid Glass" guidance: the content placed
+// inside glass must NOT paint an opaque background, or it hides the effect.
+// `LiquidGlass.clearOpaqueBackground(in:)` is called by the host to strip the
+// big section backgrounds under the macOS 26 theme so the glass shows through.
 
 /// Layout-stable container: callers set `frame`, and it forwards the exact
 /// bounds to the official glass view and its content. This lets entire app
@@ -20,11 +25,16 @@ final class LiquidGlassHost: NSView {
         var glassView: NSView?
         if LiquidGlass.isActive {
             if #available(macOS 26.0, *) {
+                // Strip opaque section backgrounds so the glass can actually
+                // be seen through the content (Apple's adoption guidance).
+                LiquidGlass.clearOpaqueBackground(in: content)
+
                 let g = NSGlassEffectView()
                 g.contentView = content
                 g.cornerRadius = cornerRadius
                 g.style = .regular
-                g.tintColor = NSColor.controlAccentColor.withAlphaComponent(0.06)
+                // Neutral tint: let the wallpaper/content infuse the glass.
+                g.tintColor = NSColor.controlAccentColor.withAlphaComponent(0.05)
                 glassView = g
             }
         }
@@ -64,4 +74,32 @@ enum LiquidGlass {
         if #available(macOS 26.0, *) { return true }
         return false
     }
+
+    /// Clears layer backgrounds that would otherwise hide the glass effect.
+    /// Only the known large section background colours are cleared; control
+    /// accents (dividers, selected rows, status dots) are left untouched.
+    static func clearOpaqueBackground(in root: NSView) {
+        guard isActive else { return }
+        let opaque = {
+            (AppTheme.shared.palette.rail, AppTheme.shared.palette.surface)
+        }()
+        func clear(_ v: NSView) {
+            if v.wantsLayer, let bg = v.layer?.backgroundColor {
+                if bg ~= opaque.0.cgColor || bg ~= opaque.1.cgColor {
+                    v.layer?.backgroundColor = NSColor.clear.cgColor
+                }
+            }
+            for s in v.subviews { clear(s) }
+        }
+        clear(root)
+    }
+}
+
+private func ~= (a: CGColor, b: CGColor) -> Bool {
+    guard a.numberOfComponents == b.numberOfComponents,
+          let ac = a.components, let bc = b.components else { return false }
+    for i in 0..<ac.count {
+        if abs(ac[i] - bc[i]) > 0.01 { return false }
+    }
+    return true
 }

@@ -70,6 +70,12 @@ enum Design {
         static var textTertiary: NSColor { p.textTertiary }
         static var background: NSColor { p.background }
         static var surface: NSColor { p.surface }
+        /// Background for the large section containers that sit inside the
+        /// macOS 26 glass. Must be transparent there or it hides the glass;
+        /// other themes keep their normal opaque surface.
+        static var sectionSurface: NSColor {
+            AppTheme.shared.current == .macOS26 ? .clear : p.surface
+        }
         static var glassEdge: NSColor { p.glassEdge }
         static let canvas = NSColor(calibratedWhite: 0.14, alpha: 1)
         static var separator: NSColor { p.separator }

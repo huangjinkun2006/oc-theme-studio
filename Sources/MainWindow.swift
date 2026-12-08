@@ -90,7 +90,7 @@ final class SidebarView: NSView {
                    configBtn, ocatBtn, languageBtn, batchDelBtn, helpBtn]
         super.init(frame: frameRect)
         wantsLayer = true
-        layer?.backgroundColor = Design.Color.rail.cgColor
+        layer?.backgroundColor = Design.Color.sectionSurface.cgColor
         layer?.borderColor = Design.Color.railDivider.cgColor
         layer?.borderWidth = 1
         layer?.cornerRadius = Design.Radius.panel
@@ -264,7 +264,7 @@ final class LibraryColumnView: NSView {
         scroll.layer?.cornerRadius = Design.Radius.table
         scroll.layer?.borderWidth = 1
         scroll.layer?.borderColor = Design.Color.glassEdge.cgColor
-        scroll.layer?.backgroundColor = Design.Color.surface.cgColor
+        scroll.layer?.backgroundColor = Design.Color.sectionSurface.cgColor
         for v in [toolCard, scroll, foot, dropOverlay] as [NSView] { addSubview(v) }
         for v in [header, importBtn, buttonsRow, buttonsRow2, buttonsRow3,
                   aiBtn] as [NSView] { toolCard.addSubview(v) }
@@ -417,7 +417,7 @@ final class EFIColumnView: NSView {
             s.layer?.cornerRadius = Design.Radius.table
             s.layer?.borderWidth = 1
             s.layer?.borderColor = Design.Color.glassEdge.cgColor
-            s.layer?.backgroundColor = Design.Color.surface.cgColor
+            s.layer?.backgroundColor = Design.Color.sectionSurface.cgColor
         }
 
         ocInfo.lineBreakMode = .byWordWrapping
@@ -506,7 +506,7 @@ final class StatusBarView: NSView {
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
         wantsLayer = true
-        layer?.backgroundColor = Design.Color.surface.cgColor
+        layer?.backgroundColor = Design.Color.sectionSurface.cgColor
         topLine.wantsLayer = true
         topLine.layer?.backgroundColor = Design.Color.glassEdge.cgColor
         brandDot.wantsLayer = true
@@ -592,7 +592,7 @@ final class EmbeddedHostView: NSView {
             // 会显得"浮在空白上"，这里补一层卡片底与描边。
             v.wantsLayer = true
             if let _ = preferredSize {
-                v.layer?.backgroundColor = Design.Color.surface.cgColor
+                v.layer?.backgroundColor = Design.Color.sectionSurface.cgColor
                 v.layer?.cornerRadius = Design.Radius.panel
                 v.layer?.borderWidth = 1
                 v.layer?.borderColor = Design.Color.separator.cgColor
@@ -781,8 +781,11 @@ final class MainWindowController: NSWindowController, NSTableViewDataSource,
         window.titlebarAppearsTransparent = true
         window.titleVisibility = .hidden
         window.isMovableByWindowBackground = true
+        // macOS 26 theme: a clear window background lets NSGlassEffectView
+        // refract the actual desktop behind it. Aero keeps its opaque sky.
         window.backgroundColor = (AppTheme.shared.current == .aero)
-            ? AeroPaint.skyTop : NSColor.windowBackgroundColor
+            ? AeroPaint.skyTop : NSColor.clear
+        window.isOpaque = (AppTheme.shared.current == .aero)
         window.minSize = NSSize(width: 1220, height: 720)
         window.center()
         window.setFrameAutosaveName("OCThemeStudioSwiftMainWindow")
